@@ -15,7 +15,7 @@ import * as cloud from './cloudcore';
 import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveFromCloud, saveLocal } from './files';
 import { cancelReminders, scheduleReminders } from './remind';
 import { isStudy, niceCourse } from './util';
-import { AUTO_SCAN_MS, connInfo } from './conn';
+import { autoScanGap, connInfo } from './conn';
 import { STUDY_KEEP, STUDY_KINDS, STUDY_WAIT, sheetStamp, studyArrived } from './study';
 import { SEED } from './seed';
 
@@ -529,7 +529,7 @@ export function useEngine({ onOpenItem }) {
     if (r.outbox.some((o) => o.t === 'scan')) return;                                // a request is already leaving
     if ((sc.req || 0) > (sc.start || 0)) return;                                     // the PC has been asked and has not begun
     if ((sc.start || 0) > (sc.end || 0) && now - sc.start < 12 * 60 * 1000) return;  // it is checking right now
-    if (now - Math.max(sc.end || 0, autoScanAt.current) < AUTO_SCAN_MS) return;      // it looked recently
+    if (now - Math.max(sc.end || 0, autoScanAt.current) < autoScanGap(sc)) return;   // it looked recently (or its last check ended in a problem)
     autoScanAt.current = now;
     hot(90 * 1000); sendOp({ t: 'scan' });
   };

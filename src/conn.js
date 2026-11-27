@@ -5,6 +5,8 @@ import { REQ_WORD, STUDY_WAIT } from './study';
 const PC_ONLINE_MS = 3 * 60 * 1000;
 /** While the app is open it asks the PC to look at Classroom by itself once the PC has not looked for this long. */
 export const AUTO_SCAN_MS = 4 * 60 * 1000;
+/** ...and four times as long after a check that ended in a problem (signed out of Classroom, say), so a PC that cannot check is not asked again and again. */
+export const autoScanGap = (sc) => (sc && sc.err ? 4 * AUTO_SCAN_MS : AUTO_SCAN_MS);
 
 export function connInfo(e, now = Date.now()) {
   const mode = e.net.mode;
@@ -63,7 +65,7 @@ export function scanView(e, now = Date.now()) {
 export function autoScanIn(e, now = Date.now()) {
   if (e.cfg && e.cfg.autoScan === false) return -1;
   const sc = (e.remote && e.remote.scan) || {};
-  return Math.max(0, (sc.end || 0) + AUTO_SCAN_MS - now);
+  return Math.max(0, (sc.end || 0) + autoScanGap(sc) - now);
 }
 
 /**
