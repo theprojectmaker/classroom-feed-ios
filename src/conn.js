@@ -3,6 +3,8 @@ import { agoLabel, whenLabel } from './util';
 import { REQ_WORD, STUDY_WAIT } from './study';
 
 const PC_ONLINE_MS = 3 * 60 * 1000;
+/** While the app is open it asks the PC to look at Classroom by itself once the PC has not looked for this long. */
+export const AUTO_SCAN_MS = 4 * 60 * 1000;
 
 export function connInfo(e, now = Date.now()) {
   const mode = e.net.mode;
@@ -27,7 +29,11 @@ export function connInfo(e, now = Date.now()) {
   };
 }
 
-/** The scan card's state: idle | sending | queued | running, with the line to show. */
+/**
+ * The scan card's state: idle | sending | queued | running, with the line to show.
+ * `step` (while busy) = which of the three stages is in progress: 0 the request is leaving this device, 1 it waits for the PC to pick it up,
+ * 2 the PC is checking Classroom.
+ */
 export function scanView(e, now = Date.now()) {
   const sc = (e.remote && e.remote.scan) || {};
   const c = connInfo(e, now);
@@ -35,15 +41,15 @@ export function scanView(e, now = Date.now()) {
   const offNote = !c.live || c.pcOnline ? '' : ' Your PC looks off — it will scan as soon as it is back on.';
   if (op) {
     const sentSomewhere = !!op.cloud;
-    return { phase: 'sending', busy: true, title: sentSomewhere ? 'Request sent' : 'Sending the request…',
+    return { phase: 'sending', busy: true, step: sentSomewhere ? 1 : 0, title: sentSomewhere ? 'Request sent' : 'Sending the request…',
       line: !e.canSend || (!c.live && !sentSomewhere) ? 'It will go out as soon as you are connected.' : sentSomewhere ? 'Waiting for your PC to pick it up.' + offNote : 'Reaching your PC…' };
   }
-  if ((sc.req || 0) > (sc.start || 0)) return { phase: 'queued', busy: true, title: 'Your PC got the request', line: 'Starting the check…' + offNote };
+  if ((sc.req || 0) > (sc.start || 0)) return { phase: 'queued', busy: true, step: 1, title: 'Your PC got the request', line: 'Starting the check…' + offNote };
   if ((sc.start || 0) > (sc.end || 0) && now - sc.start < 12 * 60 * 1000) {
     const mins = Math.floor((now - sc.start) / 60000);
     // A check you asked for: follow it. One of the PC's own routine checks (every minute on school days): just mention it,
     // and leave the button usable.
-    if (sc.by === 'app') return { phase: 'running', busy: true, title: 'Checking Google Classroom…', line: (sc.note || 'Looking at your classes') + (mins >= 4 ? ' · taking longer than usual' : '') };
+    if (sc.by === 'app') return { phase: 'running', busy: true, step: 2, title: 'Checking Google Classroom…', line: (sc.note || 'Looking at your classes') + (mins >= 4 ? ' · taking longer than usual' : '') };
     return { phase: 'auto', busy: false, title: 'Check for new work', line: 'Your PC is checking Classroom right now (it does this by itself on school days).' };
   }
   if (sc.end) {
@@ -51,6 +57,13 @@ export function scanView(e, now = Date.now()) {
     return { phase: 'idle', busy: false, error: !!sc.err, fresh: now - sc.end < 3 * 60 * 1000 && !sc.err, found: sc.sent || 0, title: 'Check for new work', line: `Last checked ${whenLabel(sc.end)} · ${what}` };
   }
   return { phase: 'idle', busy: false, title: 'Check for new work', line: 'Ask your PC to look at Google Classroom right now.' };
+}
+
+/** When the app's own automatic check is due: milliseconds from now (0 = due), or -1 when it is switched off. */
+export function autoScanIn(e, now = Date.now()) {
+  if (e.cfg && e.cfg.autoScan === false) return -1;
+  const sc = (e.remote && e.remote.scan) || {};
+  return Math.max(0, (sc.end || 0) + AUTO_SCAN_MS - now);
 }
 
 /**

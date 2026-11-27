@@ -1,13 +1,14 @@
 // Home — laid out like Google Classroom's home page: the Classroom bar, a "Due soon" card, and a big white panel holding the
 // class cards. Each card has a coloured header with the class name and teacher, a round teacher avatar, what is due next, and
-// a footer. Above them, one slim line says when Classroom was last checked and lets you check right now.
-import React, { useContext, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+// a footer. Above them, a big card says when Classroom was last checked, follows a check step by step, lets you scan right now with
+// one large button, and checks by itself every few minutes while the app is open (Auto-scan, switched off on the card).
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
 import { AppCtx } from '../ctx';
 import { T, classMetaList, classTone } from '../theme';
 import { Avatar, Btn, Card, Empty, IconBtn, MIcon, Text, WorkRow, gradeSummary, isNew, isOpen, niceCourse, startOfToday, teacherOf, useLayoutWidth, useNow, workState } from '../ui';
 import { byClassroomOrder, classSection } from '../classes';
-import { connInfo, scanView } from '../conn';
+import { autoScanIn, connInfo, scanView } from '../conn';
 
 /** Small "Live · iCloud" chip. Tapping it opens the connection page. */
 export function ConnChip({ compact }) {
@@ -24,23 +25,128 @@ export function ConnChip({ compact }) {
   );
 }
 
-/** One slim line: when Classroom was last checked, and a button to check right now. It follows a check step by step. */
-export function ScanStrip() {
+/** A ring that grows and fades around the scan icon while a check is running (like a radar ping). */
+function Ping({ on, color, size }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!on) { a.setValue(0); return undefined; }
+    const loop = Animated.loop(Animated.timing(a, { toValue: 1, duration: 1700, easing: Easing.out(Easing.quad), useNativeDriver: Platform.OS !== 'web' }));
+    loop.start();
+    return () => loop.stop();
+  }, [on, a]);
+  if (!on) return null;
+  return <Animated.View pointerEvents="none" style={{ position: 'absolute', width: size, height: size, borderRadius: size / 2, borderWidth: 3, borderColor: color, opacity: a.interpolate({ inputRange: [0, 1], outputRange: [0.75, 0] }), transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [1, 1.5] }) }] }} />;
+}
+
+/** A thin bar that keeps sweeping across while a check is running. */
+function Sweep({ on, color, track }) {
+  const a = useRef(new Animated.Value(0)).current;
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    a.setValue(0);
+    const loop = Animated.loop(Animated.timing(a, { toValue: 1, duration: 1500, easing: Easing.inOut(Easing.quad), useNativeDriver: Platform.OS !== 'web' }));
+    loop.start();
+    return () => loop.stop();
+  }, [on, a]);
+  if (!on) return null;
+  return (
+    <View onLayout={(ev) => setW(ev.nativeEvent.layout.width)} style={[s.sweep, { backgroundColor: track }]}>
+      <Animated.View style={[s.sweepBar, { width: w * 0.38, backgroundColor: color, transform: [{ translateX: a.interpolate({ inputRange: [0, 1], outputRange: [-w * 0.38, w] }) }] }]} />
+    </View>
+  );
+}
+
+const SCAN_TONE = { // a Material "container" colour pair for each state, and the stronger colour of its button
+  blue: { bg: T.brandContainer, fg: T.brandContainerOn, accent: T.brand },
+  green: { bg: T.greenSoft, fg: '#002109', accent: T.green },
+  red: { bg: T.redSoft, fg: '#410E0B', accent: T.red },
+  amber: { bg: T.amberSoft, fg: '#2C1600', accent: T.amber },
+};
+const SCAN_STEPS = ['Request', 'Your PC', 'Classroom'];
+
+/** "in about 3 min" / "in a moment" for the automatic check that is coming. */
+const inLabel = (ms) => (ms < 45000 ? 'in a moment' : `in about ${Math.max(1, Math.round(ms / 60000))} min`);
+
+/**
+ * The big scan card at the top of Home: asks the PC to look at Google Classroom right now (one large button), follows the check
+ * step by step (request -> your PC -> Classroom), says what the last check found, and has the Auto-scan switch: with it on the app
+ * asks for a check by itself every few minutes while it is open, so there is normally nothing to press.
+ */
+export function ScanCard() {
   const e = useContext(AppCtx);
   const peek = scanView(e);
-  const now = useNow(peek.busy ? 1500 : 15000);
+  const now = useNow(peek.busy ? 1000 : 15000);
   const v = scanView(e, now);
   const c = connInfo(e, now);
+  const [w, setW] = useState(0);
+  const wide = w >= 640;
+  const auto = !(e.cfg && e.cfg.autoScan === false);
+  const pcOff = c.live && c.pcKnown && !c.pcOnline;
+  const kind = v.error ? 'red' : v.busy ? 'blue' : pcOff ? 'amber' : v.fresh ? 'green' : 'blue';
+  const tone = SCAN_TONE[kind];
+  const title = v.busy ? v.title : v.error ? 'The last check had a problem' : pcOff ? 'Your PC looks off' : v.fresh ? (v.found ? `Found ${v.found} new post${v.found === 1 ? '' : 's'}` : 'All caught up') : v.title;
+  const icon = v.error ? 'alert-circle' : v.busy ? 'radar' : pcOff ? 'laptop-off' : v.fresh ? 'check-circle' : 'radar';
+  const label = v.error ? 'Try again' : v.fresh ? 'Scan again' : 'Scan now';
+  const next = autoScanIn(e, now);
+  const autoLine = !auto ? 'Off. Tap Scan now whenever you want a check.'
+    : v.busy ? 'Scanning now. The next one is set up automatically.'
+      : pcOff ? 'Waits for your PC to come back on, then checks.'
+        : `Checks by itself every few minutes while the app is open · next ${inLabel(next)}`;
+  const button = (
+    <Pressable onPress={() => e.scanNow()} disabled={v.busy} accessibilityRole="button" accessibilityLabel="Scan my PC for new work now"
+      style={({ pressed }) => [s.bigBtn, { backgroundColor: tone.accent }, wide && s.bigBtnWide, v.busy && { opacity: 0.35 }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }]}>
+      <MIcon n={v.error ? 'refresh' : 'radar'} s={26} c="#fff" />
+      <Text style={s.bigBtnTxt}>{v.busy ? 'Scanning…' : label}</Text>
+    </Pressable>
+  );
   return (
-    <View style={s.scan}>
-      <View style={[s.scanIcon, { backgroundColor: v.error ? T.redSoft : v.fresh ? T.greenSoft : T.brandSoft }]}>
-        {v.busy ? <ActivityIndicator size="small" color={T.brand} /> : <MIcon n={v.error ? 'alert-outline' : v.fresh ? 'check' : 'sync'} s={18} c={v.error ? T.red : v.fresh ? T.green : T.brand} />}
+    <View onLayout={(ev) => setW(ev.nativeEvent.layout.width)} style={[s.scanCard, { backgroundColor: tone.bg }]}>
+      <View style={s.scanTop}>
+        <View style={s.scanIconWrap}>
+          <Ping on={v.busy} color={tone.accent} size={64} />
+          <View style={s.scanIconBig}>
+            <MIcon n={icon} s={34} c={tone.accent} />
+          </View>
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[s.scanTitle, { color: tone.fg }]} numberOfLines={2}>{title}</Text>
+          <Text style={[s.scanLine, { color: tone.fg }]} numberOfLines={3}>{v.line}</Text>
+          <View style={s.scanPcRow}>
+            <View style={[s.scanPcDot, { backgroundColor: !c.live ? '#9AA0A6' : c.pcOnline ? T.greenFill : c.pcKnown ? T.redFill : '#9AA0A6' }]} />
+            <Text style={[s.scanPc, { color: tone.fg }]} numberOfLines={1}>{c.pcLine}</Text>
+          </View>
+        </View>
+        {wide && button}
       </View>
-      <View style={{ flex: 1 }}>
-        <Text style={[s.scanLine, v.error && { color: T.red }]} numberOfLines={2}>{v.busy ? `${v.title} ${v.line}` : v.line}</Text>
-        {!v.busy && <Text style={s.scanPc} numberOfLines={1}>{c.pcLine}</Text>}
+      {v.busy && (
+        <View style={s.stepsBox}>
+          <View style={s.steps}>
+            {SCAN_STEPS.map((lab, k) => (
+              <View key={lab} style={s.stepCol}>
+                <View style={s.stepRow}>
+                  <View style={[s.stepHalf, k > 0 && { backgroundColor: k <= v.step ? tone.accent : tone.fg + '33' }]} />
+                  <View style={[s.stepDot, k <= v.step ? { backgroundColor: tone.accent } : { borderWidth: 2, borderColor: tone.fg + '66' }]}>
+                    {k < v.step ? <MIcon n="check" s={13} c="#fff" /> : null}
+                  </View>
+                  <View style={[s.stepHalf, k < SCAN_STEPS.length - 1 && { backgroundColor: k < v.step ? tone.accent : tone.fg + '33' }]} />
+                </View>
+                <Text style={[s.stepTxt, { color: tone.fg }, k <= v.step && { fontWeight: '600' }]} numberOfLines={1}>{lab}</Text>
+              </View>
+            ))}
+          </View>
+          <Sweep on color={tone.accent} track={tone.fg + '1F'} />
+        </View>
+      )}
+      {!wide && button}
+      <View style={[s.autoRow, { borderTopColor: tone.fg + '26' }]}>
+        <MIcon n="autorenew" s={22} c={tone.fg} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[s.autoTitle, { color: tone.fg }]}>Auto-scan</Text>
+          <Text style={[s.autoSub, { color: tone.fg }]} numberOfLines={2}>{autoLine}</Text>
+        </View>
+        <Switch value={auto} onValueChange={e.setAutoScan} trackColor={{ true: tone.accent, false: '#C4C7C5' }} thumbColor="#fff" accessibilityLabel="Auto-scan" />
       </View>
-      {!v.busy && <Pressable onPress={() => e.scanNow()} hitSlop={8} style={({ pressed }) => pressed && { opacity: 0.5 }}><Text style={s.scanBtn}>Check now</Text></Pressable>}
     </View>
   );
 }
@@ -137,7 +243,7 @@ export function ClassesScreen() {
                 <Text style={s.noteTxt}>This copy of the app can’t use iCloud yet, so nothing can arrive on this Wi-Fi. Open the TestFlight app and tap Update next to Classroom Feed. The new version works here right away, with nothing to set up.</Text>
               </Card>
             )}
-            <ScanStrip />
+            <ScanCard />
 
             <View style={[s.soon, !soonOpen && cols > 1 && { width: cardW + 16, alignSelf: 'flex-start' }]}>
               <Pressable onPress={() => setSoonOpen((o) => !o)} style={s.soonHead}>
@@ -164,7 +270,7 @@ export function ClassesScreen() {
                   <MIcon n="plus" s={20} c={T.brand} /><Text style={s.addTxt}>Add task</Text>
                 </Pressable>
               </View>
-              {classes.length === 0 && <Empty icon="school-outline" title="No classes yet" text="They appear after the first sync. Pull down to refresh, or tap Check now." />}
+              {classes.length === 0 && <Empty icon="school-outline" title="No classes yet" text="They appear after the first sync. Pull down to refresh, or tap Scan now." />}
               <View>
                 {rows.map((r, ri) => (
                   <View key={ri} style={s.gridRow}>
@@ -196,11 +302,30 @@ const s = StyleSheet.create({
   connSm: { paddingHorizontal: 10, minWidth: 32, justifyContent: 'center' },
   connDot: { width: 8, height: 8, borderRadius: 4 },
   connTxt: { fontSize: 13, fontWeight: '500', color: T.sub },
-  scan: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  scanIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  scanLine: { fontSize: 14, color: T.ink, lineHeight: 19 },
-  scanPc: { fontSize: 12, color: T.sub, marginTop: 1 },
-  scanBtn: { fontSize: 14, color: T.brand, fontWeight: '500' },
+  scanCard: { borderRadius: 28, padding: 20, marginTop: 4, marginBottom: 12, gap: 16, overflow: 'hidden' },
+  scanTop: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  scanIconWrap: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
+  scanIconBig: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  scanTitle: { fontSize: 24, lineHeight: 30 },
+  scanLine: { fontSize: 14, lineHeight: 20, marginTop: 2, opacity: 0.9 },
+  scanPcRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 },
+  scanPcDot: { width: 9, height: 9, borderRadius: 5 },
+  scanPc: { flexShrink: 1, fontSize: 13, opacity: 0.85 },
+  bigBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, height: 60, borderRadius: 30, paddingHorizontal: 28 },
+  bigBtnWide: { minWidth: 220 },
+  bigBtnTxt: { fontSize: 19, fontWeight: '600', color: '#fff', letterSpacing: 0.2 },
+  stepsBox: { gap: 14 },
+  steps: { flexDirection: 'row' },
+  stepCol: { flex: 1, alignItems: 'center', gap: 6 },
+  stepRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' },
+  stepHalf: { flex: 1, height: 3 },
+  stepDot: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  stepTxt: { fontSize: 12 },
+  sweep: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  sweepBar: { height: 4, borderRadius: 2 },
+  autoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 14, borderTopWidth: 1 },
+  autoTitle: { fontSize: 15, fontWeight: '500' },
+  autoSub: { fontSize: 13, lineHeight: 18, marginTop: 1, opacity: 0.85 },
   note: { padding: 20, gap: 10, marginBottom: 12, marginHorizontal: 8 },
   noteTitle: { fontSize: 18, color: T.ink },
   noteTxt: { fontSize: 14, color: T.sub, lineHeight: 21 },

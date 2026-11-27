@@ -15,6 +15,7 @@ import * as cloud from './cloudcore';
 import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveFromCloud, saveLocal } from './files';
 import { cancelReminders, scheduleReminders } from './remind';
 import { isStudy, niceCourse } from './util';
+import { AUTO_SCAN_MS, connInfo } from './conn';
 import { STUDY_KEEP, STUDY_KINDS, STUDY_WAIT, sheetStamp, studyArrived } from './study';
 import { SEED } from './seed';
 
@@ -93,6 +94,7 @@ export function useEngine({ onOpenItem }) {
   const openItemRef = useRef(onOpenItem); openItemRef.current = onOpenItem;
   const lastSync = useRef(0), botLibVer = useRef(0), cloudLibVer = useRef(0), lastFull = useRef(0), lastTick = useRef(0);
   const hotUntil = useRef(0), botSeen = useRef({ ok: null, at: 0 }), sendFailAt = useRef(0);
+  const autoScanAt = useRef(0), autoScanRef = useRef(() => {}); // when this app last asked the PC to scan, and the current automatic-scan check
   const syncing = useRef(false), again = useRef(false), jobRunning = useRef(false), autoSaving = useRef(false);
   const noticeTimer = useRef(null);
   const devId = useRef(''), helloAt = useRef(0), errs = useRef([]), errDirty = useRef(false), pushRef = useRef({ granted: null, token: false });
@@ -510,7 +512,29 @@ export function useEngine({ onOpenItem }) {
   }, [sendOp, updateItem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Asks the PC to look at Google Classroom right now. Progress arrives in remote.scan. */
-  const scanNow = useCallback(() => { hot(7 * 60 * 1000); return sendOp({ t: 'scan' }); }, [sendOp]);
+  const scanNow = useCallback(() => { hot(7 * 60 * 1000); autoScanAt.current = Date.now(); return sendOp({ t: 'scan' }); }, [sendOp]);
+
+  /**
+   * Automatic scanning: while the app is open and the PC is on, ask it to look at Classroom whenever it has not for a few minutes
+   * (AUTO_SCAN_MS), so there is nothing to press. It never piles requests up: nothing is sent while one is on its way, while the PC is
+   * already asked or checking, while the PC looks off, or before the PC's state is known. (On school days the PC also checks by itself
+   * every minute, which keeps "last checked" fresh: the app then stays quiet.) Switched off with the Auto-scan switch on Home.
+   */
+  const autoScanCheck = () => {
+    if (!r.ready || r.cfg.autoScan === false || AppState.currentState !== 'active' || !r.remote) return;
+    if (!(r.net.mode === 'bot' || (r.net.mode === 'icloud' && cloud.canWrite(r.ck)))) return;
+    const now = Date.now(), sc = r.remote.scan || {};
+    const c = connInfo({ net: r.net, remote: r.remote }, now);
+    if (c.pcKnown && !c.pcOnline) return;                                            // the PC looks off: a manual Scan now still queues
+    if (r.outbox.some((o) => o.t === 'scan')) return;                                // a request is already leaving
+    if ((sc.req || 0) > (sc.start || 0)) return;                                     // the PC has been asked and has not begun
+    if ((sc.start || 0) > (sc.end || 0) && now - sc.start < 12 * 60 * 1000) return;  // it is checking right now
+    if (now - Math.max(sc.end || 0, autoScanAt.current) < AUTO_SCAN_MS) return;      // it looked recently
+    autoScanAt.current = now;
+    hot(90 * 1000); sendOp({ t: 'scan' });
+  };
+  autoScanRef.current = autoScanCheck;
+  const setAutoScan = useCallback((on) => { setCfg({ ...r.cfg, autoScan: !!on }); if (on) setTimeout(() => autoScanRef.current(), 600); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** A private comment for the teacher: shown at once, posted on the assignment in Google Classroom by your PC. */
   const sendComment = useCallback((item, text) => {
@@ -604,7 +628,7 @@ export function useEngine({ onOpenItem }) {
   useEffect(() => {
     if (!ready) return undefined;
     sync({ full: true });
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') sync({ full: true }); });
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') { sync({ full: true }); setTimeout(() => autoScanRef.current(), 2500); } });
     // A quick heartbeat: every 3 s while something is in motion (a request waiting, a scan running, an upload), every 30 s otherwise.
     const t = setInterval(() => {
       if (AppState.currentState !== 'active') return;
@@ -613,6 +637,7 @@ export function useEngine({ onOpenItem }) {
       const waiting = r.outbox.some((o) => !o.cloud || Date.now() - o.cloud < 2 * 60 * 1000);
       const busy = Date.now() < hotUntil.current || waiting || r.jobs.some((j) => !j.error);
       if (busy || Date.now() - lastTick.current > 10000) sync(); // every 10 s while the app is open: new work shows up almost as it lands
+      autoScanRef.current();                                     // and the PC is asked to look at Classroom by itself when it has not for a few minutes
     }, 3000);
     return () => { clearInterval(t); sub.remove(); };
   }, [ready, sync]);
@@ -670,7 +695,7 @@ export function useEngine({ onOpenItem }) {
     api: apiRef.current, canSend: net.mode === 'bot' || cloud.canWrite(ck), canWriteCloud: cloud.canWrite(ck), canReadCloud: cloud.canRead(ck),
     notify, sync, refresh: () => sync({ manual: true }), setFresh, updateItem, onSaved, getFile, wantFile,
     addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem,
-    requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, applyIncoming,
+    requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming,
   }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq,
-    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, applyIncoming]);
+    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming]);
 }

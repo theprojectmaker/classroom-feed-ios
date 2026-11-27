@@ -1,147 +1,93 @@
 #!/usr/bin/env node
-/* Draws the home-screen icon + splash art and renders them to PNG.
-   The icon is the SAME mark the app shows next to its name (App.js, the sidebar): a blue gradient tile with the white
-   double tick. The tick is not redrawn by hand: its outline is read straight out of the icon font the app uses
-   (Ionicons "checkmark-done"), so the home screen and the app can never drift apart.
+/* Draws the home-screen icon, the splash art and the little mark the app shows next to its name, and renders them to PNG.
+   One drawing for all three: a classroom board in a yellow frame, a teacher in white at the front, two classmates in light
+   green behind, and a chalk tray with chalk along the bottom. It is meant to be spotted at a glance among the other apps
+   as "the Classroom one", so it keeps Classroom's own colours (green board, yellow frame, white and light-green people).
+   The shapes are drawn here from circles, ellipses and rounded rectangles: nothing is copied from Google's artwork.
    Dev tool only (not a dependency): uses the copy of `sharp` that lives in ../remote-control.
-   Run: node scripts/make-icon.cjs */
+   Run: node scripts/make-icon.cjs [previewFolder] */
 const path = require('path');
 const fs = require('fs');
 const sharp = require(path.resolve(__dirname, '..', '..', 'remote-control', 'node_modules', 'sharp'));
 
 const root = path.resolve(__dirname, '..');
-const FONT = path.join(root, 'node_modules', '@expo', 'vector-icons', 'build', 'vendor', 'react-native-vector-icons', 'Fonts', 'Ionicons.ttf');
-const GLYPHS = path.join(root, 'node_modules', '@expo', 'vector-icons', 'build', 'vendor', 'react-native-vector-icons', 'glyphmaps', 'Ionicons.json');
+const out = path.join(root, 'assets');
 
-// Keep these three in step with the mark in App.js (styles `mark` + the LinearGradient + the Icon size).
-const GRADIENT = ['#3D8BFF', '#173FB8'];
-const TILE = 36, GLYPH = 20;
-const NAME = 'checkmark-done';
+// ---------- the board, in its own 832 x 720 space ----------
+const BW = 832, BH = 720;
+const FRAME = 44;            // frame thickness (sides and top)
+const IN = { x: FRAME, y: FRAME, w: BW - 2 * FRAME, h: 580 };      // the green, down to the tray
+const TRAY_TOP = IN.y + IN.h; // 624
 
-/** Reads one glyph's outline from a TrueType font: an SVG path in font units (y up), plus the font's metrics. */
-function readGlyph(file, codepoint) {
-  const b = fs.readFileSync(file);
-  const tables = {};
-  for (let i = 0, n = b.readUInt16BE(4); i < n; i++) {
-    const o = 12 + i * 16;
-    tables[b.toString('latin1', o, o + 4)] = { off: b.readUInt32BE(o + 8), len: b.readUInt32BE(o + 12) };
-  }
-  for (const t of ['head', 'hhea', 'hmtx', 'cmap', 'loca', 'glyf']) if (!tables[t]) throw new Error(`the font has no ${t} table`);
-  const upm = b.readUInt16BE(tables.head.off + 18);
-  const longLoca = b.readInt16BE(tables.head.off + 50) === 1;
-  const asc = b.readInt16BE(tables.hhea.off + 4), desc = b.readInt16BE(tables.hhea.off + 6);
-  const nHM = b.readUInt16BE(tables.hhea.off + 34);
-
-  // character -> glyph number
-  let gid = 0;
-  const cm = tables.cmap.off;
-  for (let i = 0, n = b.readUInt16BE(cm + 2); i < n && !gid; i++) {
-    const sub = cm + b.readUInt32BE(cm + 4 + i * 8 + 4);
-    const fmt = b.readUInt16BE(sub);
-    if (fmt === 4) {
-      const segs = b.readUInt16BE(sub + 6) / 2;
-      const end = sub + 14, start = end + segs * 2 + 2, delta = start + segs * 2, range = delta + segs * 2;
-      for (let s = 0; s < segs; s++) {
-        if (b.readUInt16BE(end + s * 2) < codepoint) continue;
-        const st = b.readUInt16BE(start + s * 2);
-        if (st > codepoint) break;
-        const ro = b.readUInt16BE(range + s * 2), dl = b.readUInt16BE(delta + s * 2);
-        if (!ro) gid = (codepoint + dl) & 0xffff;
-        else { const g = b.readUInt16BE(range + s * 2 + ro + (codepoint - st) * 2); gid = g ? (g + dl) & 0xffff : 0; }
-        break;
-      }
-    } else if (fmt === 12) {
-      for (let g = 0, n2 = b.readUInt32BE(sub + 12); g < n2; g++) {
-        const o = sub + 16 + g * 12, a = b.readUInt32BE(o), z = b.readUInt32BE(o + 4);
-        if (codepoint >= a && codepoint <= z) { gid = b.readUInt32BE(o + 8) + (codepoint - a); break; }
-      }
-    }
-  }
-  if (!gid) throw new Error('the font has no glyph for that character');
-
-  const adv = b.readUInt16BE(tables.hmtx.off + Math.min(gid, nHM - 1) * 4);
-  const loc = (g) => (longLoca ? b.readUInt32BE(tables.loca.off + g * 4) : b.readUInt16BE(tables.loca.off + g * 2) * 2);
-  let p = tables.glyf.off + loc(gid);
-  if (loc(gid + 1) === loc(gid)) throw new Error('that glyph is empty');
-  const nContours = b.readInt16BE(p);
-  if (nContours < 0) throw new Error('compound glyphs are not handled');
-  const box = { xMin: b.readInt16BE(p + 2), yMin: b.readInt16BE(p + 4), xMax: b.readInt16BE(p + 6), yMax: b.readInt16BE(p + 8) };
-  p += 10;
-  const ends = [];
-  for (let i = 0; i < nContours; i++, p += 2) ends.push(b.readUInt16BE(p));
-  p += 2 + b.readUInt16BE(p); // skip the hinting instructions
-  const nPts = ends[ends.length - 1] + 1;
-  const flags = [];
-  while (flags.length < nPts) {
-    const f = b[p++]; flags.push(f);
-    if (f & 8) { for (let r = b[p++]; r > 0; r--) flags.push(f); }
-  }
-  const xs = [], ys = [];
-  let v = 0;
-  for (const f of flags) {
-    if (f & 2) { const d = b[p++]; v += f & 16 ? d : -d; } else if (!(f & 16)) { v += b.readInt16BE(p); p += 2; }
-    xs.push(v);
-  }
-  v = 0;
-  for (const f of flags) {
-    if (f & 4) { const d = b[p++]; v += f & 32 ? d : -d; } else if (!(f & 32)) { v += b.readInt16BE(p); p += 2; }
-    ys.push(v);
-  }
-
-  // TrueType outlines are quadratic curves; two control points in a row imply a point on the curve halfway between them.
-  const n2 = (x) => Math.round(x * 100) / 100;
-  let d = '', from = 0;
-  for (const end of ends) {
-    const pts = [];
-    for (let i = from; i <= end; i++) pts.push({ x: xs[i], y: ys[i], on: !!(flags[i] & 1) });
-    from = end + 1;
-    if (pts.length < 2) continue;
-    let k = pts.findIndex((q) => q.on);
-    let first;
-    if (k < 0) { first = { x: (pts[0].x + pts[pts.length - 1].x) / 2, y: (pts[0].y + pts[pts.length - 1].y) / 2 }; k = -1; } else first = pts[k];
-    const rest = k < 0 ? pts : [...pts.slice(k + 1), ...pts.slice(0, k)];
-    d += `M${n2(first.x)} ${n2(first.y)}`;
-    let ctl = null;
-    for (const q of rest) {
-      if (q.on) { d += ctl ? `Q${n2(ctl.x)} ${n2(ctl.y)} ${n2(q.x)} ${n2(q.y)}` : `L${n2(q.x)} ${n2(q.y)}`; ctl = null; }
-      else { if (ctl) d += `Q${n2(ctl.x)} ${n2(ctl.y)} ${n2((ctl.x + q.x) / 2)} ${n2((ctl.y + q.y) / 2)}`; ctl = q; }
-    }
-    d += ctl ? `Q${n2(ctl.x)} ${n2(ctl.y)} ${n2(first.x)} ${n2(first.y)}Z` : 'Z';
-  }
-  return { d, upm, asc, desc, adv, box };
+function board(id) {
+  const g = (n) => `${id}-${n}`;
+  const clip = `<clipPath id="${g('in')}"><rect x="${IN.x}" y="${IN.y}" width="${IN.w}" height="${IN.h}" rx="56"/></clipPath>`;
+  const defs = `<defs>
+    <linearGradient id="${g('frame')}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD23F"/><stop offset="0.55" stop-color="#F9B908"/><stop offset="1" stop-color="#EBA000"/></linearGradient>
+    <linearGradient id="${g('green')}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1CB26B"/><stop offset="0.6" stop-color="#0F9D58"/><stop offset="1" stop-color="#0B8649"/></linearGradient>
+    <linearGradient id="${g('ledge')}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE17A"/><stop offset="1" stop-color="#FBC72C"/></linearGradient>
+    <linearGradient id="${g('shade')}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.28"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${g('shine')}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${g('body')}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E9EEEC"/></linearGradient>
+    ${clip}
+  </defs>`;
+  // a person = a head and shoulders; the shoulders run down behind the tray, so the board clips them (a dome on top, straight sides below)
+  const BOT = TRAY_TOP + 8;
+  const person = (cx, headY, headR, shW, shTop, fill) => {
+    const h = BOT - shTop, x0 = cx - shW, x1 = cx + shW, yS = shTop + 0.6 * h;
+    return `<circle cx="${cx}" cy="${headY}" r="${headR}" fill="${fill}"/>` +
+      `<path d="M${x0} ${BOT}V${yS}C${x0} ${shTop + 0.1 * h} ${cx - 0.5 * shW} ${shTop} ${cx} ${shTop}S${x1} ${shTop + 0.1 * h} ${x1} ${yS}V${BOT}Z" fill="${fill}"/>`;
+  };
+  const cx = BW / 2;
+  return `${defs}
+  <rect x="0" y="0" width="${BW}" height="${BH}" rx="96" fill="url(#${g('frame')})"/>
+  <rect x="${IN.x}" y="${IN.y}" width="${IN.w}" height="${IN.h}" rx="56" fill="url(#${g('green')})"/>
+  <g clip-path="url(#${g('in')})">
+    <rect x="${IN.x}" y="${IN.y}" width="${IN.w}" height="${IN.h * 0.5}" fill="url(#${g('shine')})"/>
+    <rect x="${IN.x}" y="${IN.y}" width="${IN.w}" height="26" fill="url(#${g('shade')})"/>
+    ${person(190, 376, 62, 156, 486, '#7AD3A2')}
+    ${person(BW - 190, 376, 62, 156, 486, '#7AD3A2')}
+    ${person(cx, 270, 96, 214, 430, 'url(#' + g('body') + ')')}
+  </g>
+  <rect x="${IN.x - 6}" y="${TRAY_TOP}" width="${IN.w + 12}" height="46" rx="12" fill="url(#${g('ledge')})"/>
+  <rect x="${IN.x - 6}" y="${TRAY_TOP + 46}" width="${IN.w + 12}" height="6" fill="#B87F00" opacity="0.28"/>
+  <rect x="566" y="${TRAY_TOP + 12}" width="92" height="22" rx="11" fill="#FFFFFF"/>
+  <rect x="676" y="${TRAY_TOP + 15}" width="56" height="19" rx="9.5" fill="#F3F3EE" transform="rotate(-4 704 ${TRAY_TOP + 24})"/>
+  <rect x="0" y="0" width="${BW}" height="${BH}" rx="96" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="3"/>`;
 }
 
-const code = JSON.parse(fs.readFileSync(GLYPHS, 'utf8'))[NAME];
-const g = readGlyph(FONT, code);
-
-/** The tick placed exactly where the app's text layout puts it: its line box centred on (cx, cy), `size` px per em. */
-const tick = (cx, cy, size, fill = '#ffffff', extra = '') => {
-  const s = size / g.upm;
-  return `<path d="${g.d}" fill="${fill}" ${extra} transform="translate(${cx - (g.adv / 2) * s} ${cy + ((g.asc + g.desc) / 2) * s}) scale(${s} ${-s})"/>`;
-};
-
 const S = 1024;
+const place = (id, cx, cy, width) => { const k = width / BW; return `<g transform="translate(${cx - (BW * k) / 2} ${cy - (BH * k) / 2}) scale(${k})">${board(id)}</g>`; };
+
+// ---------- the home-screen icon: the board on white, with a soft shadow ----------
 const icon = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">
-  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${GRADIENT[0]}"/><stop offset="1" stop-color="${GRADIENT[1]}"/></linearGradient></defs>
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.42" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EEF3F0"/></radialGradient>
+    <filter id="blur" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="26"/></filter>
+  </defs>
   <rect width="${S}" height="${S}" fill="url(#bg)"/>
-  ${tick(S / 2, S / 2, (GLYPH / TILE) * S)}
+  <rect x="104" y="170" width="816" height="730" rx="100" fill="#0B3D24" opacity="0.30" filter="url(#blur)"/>
+  ${place('ic', S / 2, S / 2 - 6, 872)}
 </svg>`;
 
-// Splash: the same white tick, alone, on a transparent square (the blue behind it comes from app.json).
-const splash = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${tick(S / 2, S / 2, 0.42 * S)}</svg>`;
+// ---------- the splash: the board alone on a transparent square (the white behind it comes from app.json) ----------
+const splash = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${place('sp', S / 2, S / 2, 0.5 * S)}</svg>`;
+
+// ---------- the mark next to the app's name (a tight crop, transparent) ----------
+const MW = 372, MH = Math.round(MW * BH / BW);
+const mark = `<svg xmlns="http://www.w3.org/2000/svg" width="${MW}" height="${MH}" viewBox="0 0 ${BW} ${BH}">${board('mk')}</svg>`;
 
 (async () => {
-  const out = path.join(root, 'assets');
-  await sharp(Buffer.from(icon)).resize(S, S).flatten({ background: GRADIENT[1] }).png().toFile(path.join(out, 'icon.png'));
+  await sharp(Buffer.from(icon)).resize(S, S).flatten({ background: '#FFFFFF' }).png().toFile(path.join(out, 'icon.png'));
   await sharp(Buffer.from(splash)).resize(S, S).png().toFile(path.join(out, 'splash.png'));
+  await sharp(Buffer.from(mark)).resize(MW, MH).png().toFile(path.join(out, 'mark.png'));
   const meta = await sharp(path.join(out, 'icon.png')).metadata();
-  const w = ((g.box.xMax - g.box.xMin) / g.upm) * (GLYPH / TILE);
   console.log(`icon.png ${meta.width}x${meta.height} alpha=${meta.hasAlpha} · ${fs.statSync(path.join(out, 'icon.png')).size} bytes`);
-  console.log(`glyph U+${code.toString(16).toUpperCase()} · ${g.upm} units/em · advance ${g.adv} · ascent ${g.asc} descent ${g.desc} · box ${JSON.stringify(g.box)} · tick spans ${(w * 100).toFixed(0)}% of the tile`);
-  if (process.argv[2]) { // optional: also write small previews (as the home screen shows it) for a visual check
+  console.log(`splash.png · ${fs.statSync(path.join(out, 'splash.png')).size} bytes · mark.png ${MW}x${MH} · ${fs.statSync(path.join(out, 'mark.png')).size} bytes`);
+  if (process.argv[2]) { // optional: also write previews as the home screen shows them, for a visual check
     const dir = path.resolve(process.argv[2]);
     const mask = (px) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}"><rect width="${px}" height="${px}" rx="${px * 0.2237}" fill="#fff"/></svg>`);
     for (const px of [1024, 180, 120, 60]) await sharp(path.join(out, 'icon.png')).resize(px, px).composite([{ input: mask(px), blend: 'dest-in' }]).png().toFile(path.join(dir, `icon-home-${px}.png`));
-    await sharp({ create: { width: 600, height: 600, channels: 4, background: '#1F5FEE' } }).composite([{ input: await sharp(path.join(out, 'splash.png')).resize(600, 600).toBuffer() }]).png().toFile(path.join(dir, 'splash-preview.png'));
+    await sharp({ create: { width: 600, height: 600, channels: 4, background: '#FFFFFF' } }).composite([{ input: await sharp(path.join(out, 'splash.png')).resize(600, 600).toBuffer() }]).png().toFile(path.join(dir, 'splash-preview.png'));
   }
 })();

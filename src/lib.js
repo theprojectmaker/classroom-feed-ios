@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export { C, courseColor } from './theme';
 
-export const DEFAULTS = { server: 'https://classroom-bot.greatneck.workers.dev', token: '', name: '', icloudOnly: false };
+export const DEFAULTS = { server: 'https://classroom-bot.greatneck.workers.dev', token: '', name: '', icloudOnly: false, autoScan: true };
 
 export async function load(key, fallback) {
   try {

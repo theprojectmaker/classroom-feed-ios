@@ -1,7 +1,7 @@
 // Shared building blocks, drawn the way Google Classroom draws them (Material 3 with Google Sans): a light app bar, underlined
 // tabs, white panels with hairline borders, tonal circles for the kind of a post, outlined/filled pill buttons.
 import React from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text } from './fonts';
@@ -10,6 +10,9 @@ import { DONE_STATES, STATE_LABEL, fileExt, isWork, postedDetail, shortDue, work
 
 export * from './util';
 export { LinearGradient, Text };
+
+/** The little board mark next to the app's name (the same drawing as the home-screen icon, see scripts/make-icon.cjs). */
+export const MARK = require('../assets/mark.png');
 
 export const Icon = ({ n, s = 22, c = T.text, style }) => <Ionicons name={n} size={s} color={c} style={style} />;
 /** Material icons (the family Classroom uses). */
@@ -92,7 +95,7 @@ export function AppBar({ title, subtitle, onMenu, onBack, brand, compactBrand, c
         <View style={st.brandRow}>
           {!bare && (
             <Pressable onPress={onBrand} disabled={!onBrand} style={st.brandHit}>
-              <LinearGradient colors={['#3D8BFF', '#173FB8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={st.mark}><Icon n="checkmark-done" s={17} c="#fff" /></LinearGradient>
+              <Image source={MARK} style={st.mark} resizeMode="contain" />
               <Text style={st.brandTxt}>Classroom</Text>
             </Pressable>
           )}
@@ -352,7 +355,7 @@ export const st = StyleSheet.create({
   brandRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 4 },
   brandHit: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   crumbTxtSm: { fontSize: 16, fontWeight: '500', lineHeight: 20 },
-  mark: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  mark: { width: 37, height: 32 },
   brandTxt: { fontSize: 22, fontWeight: '400', color: T.sub },
   crumbTxt: { flexShrink: 1, fontSize: 22, fontWeight: '400', color: T.sub },
   barTitle: { fontSize: 16, fontWeight: '500', color: T.ink, lineHeight: 20 },
