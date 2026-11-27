@@ -14,6 +14,9 @@ import { fmtBytes } from '../lib';
 import { fileExists, openFile, resolveLocal } from '../files';
 import { connInfo, turninView } from '../conn';
 import { NotesCard, RichText, StepsCard } from '../extra';
+import { QuillBtn } from '../quillui';
+import { quillCan } from '../quill';
+import { RequestSheet, StudyStrip, afterMenu } from '../studyui';
 
 const pct = (p) => (p && p.total ? Math.round(((p.done || 0) / p.total) * 100) : 0);
 const TWO = 780; // from this width up the page has two columns, as Classroom does
@@ -45,6 +48,8 @@ function Attachment({ f, onPress, style }) {
         <Text style={s.fileName} numberOfLines={2}>{f.name}</Text>
         <Text style={[s.fileSub, { color: tone }]} numberOfLines={1}>{fmtBytes(f.size)} · {state}</Text>
         {p && !p.error && <Progress value={pct(p) / 100} style={{ marginTop: 6 }} />}
+        {/* one tap to Quill (gets the file first if it is not on the device); only for what Quill can open: PDFs and pictures */}
+        {(!!local || reachable) && !(p && !p.error) && quillCan(f) && <View style={s.quillRow}><QuillBtn file={f} small /></View>}
       </View>
       {local ? <MIcon n="check-circle" s={22} c={T.greenFill} />
         : p && !p.error ? <ActivityIndicator color={T.brand} />
@@ -167,6 +172,7 @@ export function ItemScreen({ id }) {
   const { items, pop, openPreview, deleteItem, notify } = e;
   const [askEmpty, setAskEmpty] = useState(false);
   const [askResubmit, setAskResubmit] = useState(false);
+  const [asking, setAsking] = useState(false); // the "Review sheet" request pop-up
   const { width } = useWindowDimensions();
   const [cw, onPageLayout] = useLayoutWidth(width - (e.sideW || 0)); // corrected by onLayout once the page is drawn
   const item = items.find((i) => i.id === id);
@@ -180,6 +186,7 @@ export function ItemScreen({ id }) {
   if (!item) return <View style={{ flex: 1, backgroundColor: '#fff', justifyContent: 'center' }}><Text style={[s.none, { textAlign: 'center' }]}>This post is not here any more.</Text><View style={{ alignItems: 'center', marginTop: 16 }}><Btn kind="outline" label="Go back" onPress={pop} /></View></View>;
   const two = cw >= TWO; // big screen: instructions on the left, Your work + Private comments on the right — as Classroom does
   const work = isWork(item);
+  const canStudy = !item.mine && (work || item.kind === 'material'); // a post your PC can make a review sheet from (not a plain announcement or message)
   const ws = workState(item);
   const files = item.files || [];
   const theirs = files.filter((f) => f.origin !== 'upload');
@@ -231,6 +238,7 @@ export function ItemScreen({ id }) {
     ...(Platform.OS !== 'web' ? [{ label: 'Camera', mi: 'camera-outline', onPress: takePhoto }] : []),
   ]);
   const moreMenu = () => e.openMenu([
+    ...(canStudy ? [{ label: 'Review sheet', mi: 'book-open-page-variant-outline', onPress: () => afterMenu(() => setAsking(true)) }] : []),
     { label: item.starred ? 'Unpin' : 'Pin to the top of Home', mi: item.starred ? 'pin-off-outline' : 'pin-outline', onPress: () => e.togglePin(item) },
     ...(item.url ? [{ label: 'Open in Google Classroom', mi: 'open-in-new', onPress: () => Linking.openURL(item.url).catch(() => notify('That only opens on normal internet.')) }] : []),
     ...(item.mine ? [{ label: 'Delete', mi: 'delete-outline', onPress: () => { deleteItem(item.id); pop(); } }] : []),
@@ -373,6 +381,8 @@ export function ItemScreen({ id }) {
               </View>
             )}
 
+            {canStudy && <StudyStrip item={item} onAsk={() => setAsking(true)} />}
+
             {!two && yourWork}
             {!two && comments}
 
@@ -383,6 +393,7 @@ export function ItemScreen({ id }) {
           {two && <View style={s.side}>{yourWork}{comments}</View>}
         </View>
       </ScrollView>
+      {asking && <RequestSheet course={item.course} item={item} onClose={() => setAsking(false)} />}
     </View>
   );
 }
@@ -501,6 +512,7 @@ const s = StyleSheet.create({
   attachHalf: { width: '48.5%', flexGrow: 1, minWidth: 260 },
   fileName: { fontSize: 14, color: T.ink, fontWeight: '500', lineHeight: 20 },
   fileSub: { fontSize: 12, color: T.sub, marginTop: 2 },
+  quillRow: { marginTop: 8, alignItems: 'flex-start' },
   panel: { backgroundColor: T.tonal2, borderRadius: 16, padding: 16, gap: 14, marginTop: 16 },
   panelHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   panelTitle: { flex: 1, fontSize: 15, fontWeight: '400', color: T.ink },

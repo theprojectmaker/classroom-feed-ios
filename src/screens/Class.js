@@ -7,6 +7,7 @@ import { AppCtx } from '../ctx';
 import { T, classTone } from '../theme';
 import { Avatar, Btn, Dropdown, Empty, GroupHead, IconBtn, MIcon, RowIcon, StatePill, Tabs, Text, WorkRow, DONE_STATES, gradeParts, gradeSummary, isOpen, isWork, monthKey, monthLabel, niceCourse, niceName, postedDetail, realName, shortDue, teacherOf, useLayoutWidth, workState } from '../ui';
 import { classSection } from '../classes';
+import { QuillZip } from '../quillui';
 
 const posted = (i) => i.posted_at || i.created_at || 0;
 /** "Today, 10:19 AM" / "Nov 17, 9:28 AM" — when it was posted, as a line of its own. */
@@ -58,6 +59,7 @@ export function ClassScreen({ name, tab: startTab }) {
   const [tab, setTab] = useState(startTab || 'stream');
   const [topic, setTopic] = useState('');
   const [fold, setFold] = useState({});
+  const [quill, setQuill] = useState(false); // "Send to Quill" for this whole class (one zip) is being set up
   const tone = classTone(name);
   const two = cw >= 760;
 
@@ -158,11 +160,17 @@ export function ClassScreen({ name, tab: startTab }) {
                 options={[['', 'All topics'], ...groups.map((g) => [g.k, g.label])]} />
               <View style={{ flex: two ? 1 : 0 }} />
               {two && <Btn kind="outlined" mi="clipboard-account-outline" label="View your work" onPress={() => setTab('grades')} />}
+              {two && <Btn kind="outlined" mi="notebook-edit-outline" label="Send to Quill" onPress={() => setQuill(true)} />}
               <Pressable onPress={() => setFold(allFolded ? {} : Object.fromEntries(shown.map((g) => [g.k, true])))} hitSlop={8} style={s.collapse}>
                 <MIcon n={allFolded ? 'unfold-more-horizontal' : 'unfold-less-horizontal'} s={20} c={T.brand} /><Text style={s.collapseTxt}>{allFolded ? 'Expand all' : 'Collapse all'}</Text>
               </Pressable>
             </View>
-            {!two && <View style={{ marginTop: 8, alignItems: 'flex-start' }}><Btn kind="outlined" small mi="clipboard-account-outline" label="View your work" onPress={() => setTab('grades')} /></View>}
+            {!two && (
+              <View style={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Btn kind="outlined" small mi="clipboard-account-outline" label="View your work" onPress={() => setTab('grades')} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }} />
+                <Btn kind="outlined" small mi="notebook-edit-outline" label="Send to Quill" onPress={() => setQuill(true)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }} />
+              </View>
+            )}
             {shown.length === 0 && <Empty icon="file-tray-outline" title="Nothing here yet" />}
             {shown.map((g) => (
               <View key={g.k} style={{ marginTop: 20 }}>
@@ -231,6 +239,7 @@ export function ClassScreen({ name, tab: startTab }) {
           </View>
         </ScrollView>
       )}
+      {quill && <QuillZip scope="class" course={name} onClose={() => setQuill(false)} />}
     </View>
   );
 }

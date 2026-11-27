@@ -114,6 +114,25 @@ export async function readSliceBase64(uri, position, length) {
   return FS().readAsStringAsync(resolveLocal(uri), { encoding: 'base64', position, length });
 }
 
+/**
+ * A whole file as bytes. Goes straight to bytes (the way a big zip is read in ziplib.js: the base64 route makes several huge strings
+ * and ran an iPad out of memory) and only falls back to base64 if the byte reader is not available.
+ */
+export async function readBytes(path) {
+  if (Platform.OS === 'web') return new Uint8Array(await (await fetch(path)).arrayBuffer());
+  const uri = resolveLocal(path);
+  try { const { File } = require('expo-file-system'); return await new File(uri).bytes(); } catch { /* fall back to base64 */ }
+  return base64ToBytes(await FS().readAsStringAsync(uri, { encoding: 'base64' }));
+}
+/** Writes bytes to a new file (replacing one of that name); the folder is made if it is not there. */
+export async function writeBytes(path, bytes) {
+  const fs = FS();
+  await fs.makeDirectoryAsync(path.slice(0, path.lastIndexOf('/') + 1), { intermediates: true }).catch(() => {});
+  await fs.deleteAsync(path, { idempotent: true }).catch(() => {});
+  try { const { File } = require('expo-file-system'); new File(path).write(bytes); return; } catch { /* fall back to base64 */ }
+  await fs.writeAsStringAsync(path, bytesToBase64(bytes), { encoding: 'base64' });
+}
+
 export async function fileSize(path) {
   if (Platform.OS === 'web') { try { return (await (await fetch(path)).blob()).size; } catch { return 0; } }
   try { const info = await FS().getInfoAsync(resolveLocal(path)); return info.exists ? info.size || 0 : 0; } catch { return 0; }
@@ -129,4 +148,64 @@ export async function openFile(path) {
   if (Platform.OS === 'web') { Linking.openURL(path); return; }
   const Sharing = require('expo-sharing');
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(resolveLocal(path));
+}
+
+// What iOS calls each kind of file; the share sheet uses it to offer the apps that can take that kind (Quill takes PDFs and images).
+const UTI = { pdf: 'com.adobe.pdf', png: 'public.png', jpg: 'public.jpeg', jpeg: 'public.jpeg', heic: 'public.heic', gif: 'com.compuserve.gif', txt: 'public.plain-text', rtf: 'public.rtf',
+  doc: 'com.microsoft.word.doc', docx: 'org.openxmlformats.wordprocessingml.document', ppt: 'com.microsoft.powerpoint.ppt', pptx: 'org.openxmlformats.presentationml.presentation',
+  xls: 'com.microsoft.excel.xls', xlsx: 'org.openxmlformats.spreadsheetml.sheet', zip: 'public.zip-archive' };
+/** Where files wait to be handed to another app (cache folder: iOS may clear it when space runs low). */
+export const shareDir = () => FS().cacheDirectory + 'share/';
+/** A file name that is safe on every file system and never starts with a dot (a dotted name counts as hidden and some apps skip it). */
+export const cleanName = (name) => String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
+/** Takes copies out of the share folder once they are a day old (the other app has had its time to read them). */
+export async function purgeShareCache() {
+  if (Platform.OS === 'web') return;
+  const fs = FS(), dir = shareDir();
+  let names = [];
+  try { names = await fs.readDirectoryAsync(dir); } catch { return; } // the folder is not there yet: nothing to clean
+  for (const n of names) {
+    try {
+      const info = await fs.getInfoAsync(dir + n);
+      if (info.exists && info.modificationTime && Date.now() / 1000 - info.modificationTime > 24 * 3600) await fs.deleteAsync(dir + n, { idempotent: true });
+    } catch { /* one odd name must not stop the rest */ }
+  }
+}
+/** The same name in plain letters only (for a file system that refuses accents or Hebrew in a name). */
+export const plainName = (name) => String(name || '').replace(/[^\x20-\x7E]+/g, '_');
+/**
+ * The file under its real name: the copy in the app's storage is called "<id>-<name>", and that prefix would become the title in the other
+ * app. If this device will not store that exact name, the plain-letters version is tried, and last of all the file itself is shared.
+ */
+async function copyWithRealName(path, name) {
+  const fs = FS();
+  const clean = cleanName(name);
+  if (!clean) return resolveLocal(path);
+  const m = clean.match(/(\.[A-Za-z0-9]{1,6})$/), ext = m ? m[1] : '';
+  const short = clean.length > 100 ? clean.slice(0, 100 - ext.length) + ext : clean;
+  const from = resolveLocal(path);
+  if (from === shareDir() + short) return from; // already there under that name (a zip that was just made)
+  await fs.makeDirectoryAsync(shareDir(), { intermediates: true }).catch(() => {});
+  for (const n of [short, plainName(short)]) {
+    try {
+      const dest = shareDir() + n;
+      if (from === dest) return dest;
+      await fs.deleteAsync(dest, { idempotent: true });
+      await fs.copyAsync({ from, to: dest });
+      return dest;
+    } catch { /* try the next name */ }
+  }
+  return from; // could not copy: share the file as it is
+}
+/**
+ * Opens the iOS share sheet for a file that is on the device, ready for one app to take it ("Send to Quill"). Unlike openFile it
+ * hands iOS the file's real name and type, so the receiving app shows "Biology review - Nov 19.pdf" and lists the right apps.
+ */
+export async function shareFile(path, { name, mime, title } = {}) {
+  if (Platform.OS === 'web') { Linking.openURL(path); return; }
+  const Sharing = require('expo-sharing');
+  if (!(await Sharing.isAvailableAsync())) { const e = new Error('Sharing is not available on this device'); e.code = 'NO_SHARE'; throw e; }
+  const ext = String(name || path).split('?')[0].split('.').pop().toLowerCase();
+  const uri = await copyWithRealName(path, name);
+  await Sharing.shareAsync(uri, { mimeType: mime || undefined, UTI: UTI[ext] || 'public.data', dialogTitle: title || undefined });
 }

@@ -14,6 +14,7 @@ import { ModalDrawer, Sidebar, useModalDrawer } from './src/nav';
 import { ClassesScreen, ConnChip } from './src/screens/Home';
 import { ClassScreen } from './src/screens/Class';
 import { CalendarScreen, FindScreen, TodoScreen } from './src/screens/Lists';
+import { SheetScreen, StudyScreen } from './src/screens/Study';
 import { AttachPicker, ItemScreen, Preview } from './src/screens/Item';
 import { ConnectionScreen, MoreScreen, Notice, UpdateStrip, WhatsNew } from './src/screens/More';
 import { AddModal } from './src/extra';
@@ -70,14 +71,15 @@ function Main() {
   const [menu, setMenu] = useState(null);                // a row's three-dot menu
 
   const openItem = useCallback((id) => setStack((x) => [...x.filter((p) => !(p.t === 'item' && p.id === id)), { t: 'item', id }]), []);
-  const engine = useEngine({ onOpenItem: (id) => setStack([{ t: 'item', id }]) }); // tapping a notification opens that post
+  const openSheet = useCallback((id) => setStack((x) => [...x.filter((p) => !(p.t === 'sheet' && p.id === id)), { t: 'sheet', id }]), []); // a study sheet (its own screen, under the Study tab)
+  const engine = useEngine({ onOpenItem: (id) => setStack([{ t: String(id).startsWith('study-') ? 'sheet' : 'item', id }]) }); // tapping a notification opens that post (or study sheet)
   const eng = useRef(engine); eng.current = engine;
   const ota = useOta();
   const goTab = useCallback((k, seg) => { setStack([]); setTab(k); drRef.current.close(); if (seg) setTodoSeg(seg); }, []);
   const pop = useCallback(() => setStack((x) => x.slice(0, -1)), []);
 
   const ctx = useMemo(() => ({
-    ...engine, ota, wide, sideW: wide ? (sideOpen ? SIDEBAR : RAIL) : 0, tab, todoSeg, setTodoSeg, goTab, pop, openItem,
+    ...engine, ota, wide, sideW: wide ? (sideOpen ? SIDEBAR : RAIL) : 0, tab, todoSeg, setTodoSeg, goTab, pop, openItem, openSheet,
     openClass: (name, tab) => { drRef.current.close(); setStack([{ t: 'class', name, tab }]); }, // like a link in Classroom: the class page replaces whatever was open
     openConnection: () => setStack((x) => (x.some((p) => p.t === 'conn') ? x : [...x, { t: 'conn' }])),
     openFind: () => { drRef.current.close(); setStack([{ t: 'find' }]); },
@@ -85,7 +87,7 @@ function Main() {
     openAdd: () => setAdding(true),
     openDrawer: () => (wide ? setSideOpen((o) => !o) : drRef.current.open()),
     openMenu: (items) => setMenu(items),
-  }), [engine, ota, wide, sideOpen, tab, todoSeg, goTab, pop, openItem]);
+  }), [engine, ota, wide, sideOpen, tab, todoSeg, goTab, pop, openItem, openSheet]);
 
   // A file shared into the app from another app (your notes app, Files…): ask which assignment it is for.
   // (A Homework zip from the older Messages route still opens too, quietly.)
@@ -111,13 +113,15 @@ function Main() {
 
   const screen = top && top.t === 'class' ? <ClassScreen key={top.name + (top.tab || '')} name={top.name} tab={top.tab} />
     : top && top.t === 'item' ? <ItemScreen key={top.id} id={top.id} />
-      : top && top.t === 'conn' ? <ConnectionScreen />
-        : top && top.t === 'find' ? <FindScreen />
-          : tab === 'todo' ? <TodoScreen /> : tab === 'calendar' ? <CalendarScreen /> : tab === 'more' ? <MoreScreen /> : <ClassesScreen />;
+      : top && top.t === 'sheet' ? <SheetScreen key={top.id} id={top.id} />
+        : top && top.t === 'conn' ? <ConnectionScreen />
+          : top && top.t === 'find' ? <FindScreen />
+            : tab === 'todo' ? <TodoScreen /> : tab === 'calendar' ? <CalendarScreen /> : tab === 'study' ? <StudyScreen /> : tab === 'more' ? <MoreScreen /> : <ClassesScreen />;
 
   // The class you are in (a class page, or an assignment of it) stays marked in the menu and gives the top bar its crumb.
+  // A study sheet keeps "Study" marked instead.
   const curClass = top && top.t === 'class' ? top.name : top && top.t === 'item' ? ((engine.items.find((i) => i.id === top.id) || {}).course || 'Other') : '';
-  const active = top ? (curClass ? 'class:' + curClass : top.t === 'find' ? 'find' : '') : tab;
+  const active = top ? (curClass ? 'class:' + curClass : top.t === 'find' ? 'find' : top.t === 'sheet' ? 'study' : '') : tab;
   const menuProps = { active, missing, enrolledOpen, onToggleEnrolled: () => setEnrolledOpen((o) => !o), onGo: goTab, onClass: (n) => ctx.openClass(n), onFind: () => ctx.openFind() };
 
   // One top bar for the whole app, above the sidebar and the page — as in Classroom. Big/medium screens: ☰, the logo and a
@@ -140,7 +144,12 @@ function Main() {
   } else if (top && (top.t === 'find' || top.t === 'conn')) {
     const name = top.t === 'find' ? 'Search' : 'Connection';
     bar = width >= BAR_BREAK ? { brand: true, onMenu: ctx.openDrawer, onBrand: goHome, crumb: name, right: rightSide } : { onBack: pop, title: name };
-  } else bar = { brand: true, compactBrand: phone, onMenu: ctx.openDrawer, onBrand: tab === 'classes' ? undefined : goHome, crumb: tab === 'todo' ? 'To-do' : tab === 'calendar' ? 'Calendar' : tab === 'more' ? 'Settings' : '', right: rightSide };
+  } else if (top && top.t === 'sheet') {
+    const sh = engine.study.find((i) => i.id === top.id);
+    bar = width >= BAR_BREAK
+      ? { brand: true, onMenu: ctx.openDrawer, onBrand: goHome, crumb: 'Study', crumbSub: sh ? niceCourse(sh.course) : '', onCrumb: () => goTab('study'), right: rightSide }
+      : { onBack: pop, title: sh ? sh.title : 'Study sheet', subtitle: sh ? niceCourse(sh.course) : '' };
+  } else bar = { brand: true, compactBrand: phone, onMenu: ctx.openDrawer, onBrand: tab === 'classes' ? undefined : goHome, crumb: tab === 'todo' ? 'To-do' : tab === 'calendar' ? 'Calendar' : tab === 'study' ? 'Study' : tab === 'more' ? 'Settings' : '', right: rightSide };
 
   return (
     <AppCtx.Provider value={ctx}>

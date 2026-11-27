@@ -1,5 +1,6 @@
 // What the engine's raw state means in plain words: connection, the PC, a scan in progress, a turn-in on its way.
 import { agoLabel, whenLabel } from './util';
+import { REQ_WORD, STUDY_WAIT } from './study';
 
 const PC_ONLINE_MS = 3 * 60 * 1000;
 
@@ -50,6 +51,23 @@ export function scanView(e, now = Date.now()) {
     return { phase: 'idle', busy: false, error: !!sc.err, fresh: now - sc.end < 3 * 60 * 1000 && !sc.err, found: sc.sent || 0, title: 'Check for new work', line: `Last checked ${whenLabel(sc.end)} · ${what}` };
   }
   return { phase: 'idle', busy: false, title: 'Check for new work', line: 'Ask your PC to look at Google Classroom right now.' };
+}
+
+/**
+ * A study sheet that was asked for and has not arrived: what to show on its "Making your sheet…" card.
+ * -> { late, title, line }. `late` = it has taken longer than a normal wait (the card then says "Still working — check back soon").
+ */
+export function studyView(e, q, now = Date.now()) {
+  const c = connInfo(e, now);
+  const op = e.outbox.find((o) => o.id === q.op);
+  const off = c.live && c.pcKnown && !c.pcOnline ? ' Your PC looks off: it starts as soon as it is back on.' : '';
+  if (now - q.at > STUDY_WAIT) return { late: true, title: 'Still working — check back soon', line: off ? off.trim() : 'It can take a few minutes when your PC is busy. Pull down to refresh.' };
+  const title = `Making your ${REQ_WORD[q.kind] || 'sheet'}…`;
+  if (op) { // the request has not been handed over yet, or is waiting in iCloud for the PC to take it
+    if (!e.canSend) return { late: false, title, line: !e.cfg.token && !e.canWriteCloud ? 'This copy of the app can’t send requests yet. Sign in under Settings, or update Classroom Feed in TestFlight.' : 'Waiting for a connection. It goes out as soon as you are online.' };
+    return { late: false, title, line: (op.cloud ? 'Sent through iCloud. Waiting for your PC.' : 'Sending the request…') + off };
+  }
+  return { late: false, title, line: 'Your PC is writing it. About a minute.' + off };
 }
 
 /**

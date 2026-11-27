@@ -14,7 +14,8 @@ import { DEFAULTS, drop, guessMime, load, makeApi, save, uid } from './lib';
 import * as cloud from './cloudcore';
 import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveFromCloud, saveLocal } from './files';
 import { cancelReminders, scheduleReminders } from './remind';
-import { niceCourse } from './util';
+import { isStudy, niceCourse } from './util';
+import { STUDY_KEEP, STUDY_KINDS, STUDY_WAIT, sheetStamp, studyArrived } from './study';
 import { SEED } from './seed';
 
 const BOT_UPLOAD_MAX = 23 * 1024 * 1024; // the bot stores files up to 24 MB; bigger ones always travel through iCloud
@@ -22,6 +23,28 @@ const DAY = 86400000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const msg = (e) => String((e && e.message) || e || 'failed').slice(0, 140);
 const wire = ({ cloud: _c, ...op }) => op; // what leaves the device (local bookkeeping stripped)
+
+/**
+ * The study sheets after `sheets` arrived: the newest copy of each wins. With a whole list (`whole`) a sheet the bot no longer has is
+ * gone too. Hands back `cur` itself when nothing changed, so a sync that brings nothing new does not re-draw or re-save anything.
+ */
+function mergeSheets(cur, sheets, whole) {
+  const map = new Map(cur.map((i) => [i.id, i]));
+  const seen = new Set();
+  const sig = (i) => `${i.updated_at || 0}|${String(i.body || '').length}|${(i.files || []).map((f) => `${f.id}:${f.size || 0}`).join(',')}`;
+  let changed = false;
+  for (const raw of sheets) {
+    const i = { ...raw, course: niceCourse(raw.course) };
+    seen.add(i.id);
+    const old = map.get(i.id);
+    if (old && sig(old) === sig(i)) continue;
+    map.set(i.id, { ...(old || {}), ...i });
+    changed = true;
+  }
+  if (whole) for (const id of [...map.keys()]) if (!seen.has(id)) { map.delete(id); changed = true; }
+  if (!changed) return cur;
+  return [...map.values()].sort((a, b) => (b.posted_at || b.created_at || 0) - (a.posted_at || a.created_at || 0));
+}
 
 /**
  * What the notification library would send to Expo's server to register this device — captured instead of sent.
@@ -61,9 +84,11 @@ export function useEngine({ onOpenItem }) {
   const [refreshing, setRefreshing] = useState(false);
   const [wanted, setWantedState] = useState({});
   const [push, setPush] = useState({ token: '', granted: null });
+  const [study, setStudyState] = useState([]);   // study sheets (items of kind 'study'): kept apart from the posts, so no list, count, reminder or notification ever sees them
+  const [studyReq, setStudyReqState] = useState({}); // sheets asked for that have not arrived yet: { 'course|kind|item': request }
 
   // The refs hold the truth (so background work never sees stale values); the state mirrors them for the screen.
-  const r = useRef({ ready: false, cfg: DEFAULTS, ck: null, items: [], saved: {}, remote: null, net: { mode: 'unknown' }, outbox: [], jobs: [], wanted: {} }).current;
+  const r = useRef({ ready: false, cfg: DEFAULTS, ck: null, items: [], saved: {}, remote: null, net: { mode: 'unknown' }, outbox: [], jobs: [], wanted: {}, study: [], studyReq: {} }).current;
   const apiRef = useRef(makeApi(DEFAULTS));
   const openItemRef = useRef(onOpenItem); openItemRef.current = onOpenItem;
   const lastSync = useRef(0), botLibVer = useRef(0), cloudLibVer = useRef(0), lastFull = useRef(0), lastTick = useRef(0);
@@ -83,6 +108,8 @@ export function useEngine({ onOpenItem }) {
   const setOutbox = (fn) => { const next = typeof fn === 'function' ? fn(r.outbox) : fn; r.outbox = next; setOutboxState(next); save('outbox', next); };
   const setJobs = (fn) => { const next = typeof fn === 'function' ? fn(r.jobs) : fn; r.jobs = next; setJobsState(next); save('jobs', next); };
   const setWanted = (fn) => { const next = typeof fn === 'function' ? fn(r.wanted) : fn; r.wanted = next; setWantedState(next); save('wanted', next); };
+  const setStudy = (fn) => { const next = typeof fn === 'function' ? fn(r.study) : fn; if (next === r.study) return next; r.study = next; setStudyState(next); save('study', next); return next; }; // (the same list back = nothing changed: no re-draw, no write)
+  const setStudyReq = (fn) => { const next = typeof fn === 'function' ? fn(r.studyReq) : fn; r.studyReq = next; setStudyReqState(next); save('studyReq', next); };
   const setProg = (id, v) => setProgress((p) => { const n = { ...p }; if (v) n[id] = v; else delete n[id]; return n; });
   const hot = (ms = 3 * 60 * 1000) => { hotUntil.current = Math.max(hotUntil.current, Date.now() + ms); };
 
@@ -101,6 +128,16 @@ export function useEngine({ onOpenItem }) {
     if (!(k && k.container && k.d) && SEED) { try { const sd = JSON.parse(SEED); if (sd && sd.container) k = { ...(k || {}), ...sd }; } catch { /* no built-in details in this copy */ } }
     if (k && k.container) { r.ck = { container: k.container, environment: k.environment, token: k.token || '', keyId: k.keyId || '', d: k.d || '' }; setCkState(r.ck); save('ck3', r.ck); }
     let its = (await load('items', [])).map((i) => ({ ...i, course: niceCourse(i.course) }));
+    // Study sheets live in their own list. Any that an earlier copy stored among the posts are moved over.
+    const stray = its.filter(isStudy);
+    if (stray.length) its = its.filter((i) => !isStudy(i));
+    const sheets = await load('study', []);
+    const haveSheet = new Set(sheets.map((i) => i.id));
+    r.study = [...sheets, ...stray.filter((i) => !haveSheet.has(i.id))].map((i) => ({ ...i, course: niceCourse(i.course) })); setStudyState(r.study);
+    const asked = await load('studyReq', {}), askedKeep = {};
+    for (const [k, q] of Object.entries(asked || {})) if (q && Date.now() - q.at < STUDY_KEEP && !studyArrived(q, r.study)) askedKeep[k] = q;
+    r.studyReq = askedKeep; setStudyReqState(askedKeep);
+    if (stray.length) { save('items', its); save('study', r.study); }
     r.saved = await load('saved', {}); setSavedState(r.saved);
     r.remote = await load('remote', null); setRemoteState(r.remote);
     r.outbox = await load('outbox', []); r.jobs = await load('jobs', []);
@@ -127,7 +164,17 @@ export function useEngine({ onOpenItem }) {
 
   /* ---------- merging what arrives ---------- */
   // Never throws away what only this device has: notes, steps, stars, local copies of files, changes still on their way out.
-  const merge = useCallback((incoming, full) => setItems((cur) => {
+  // THE choke point for study sheets: everything that arrives (bot, iCloud, a push, a zip) comes through here, and the sheets are split
+  // off into their own list before the posts are touched — so `items` can never hold one (nor To-do, Classwork, search, the calendar, counts…).
+  const merge = useCallback((everything, full) => {
+    const incoming = everything.filter((i) => !isStudy(i));
+    const sheets = everything.filter(isStudy);
+    const whole = !!full && everything.length > 0; // a full list is everything the bot has
+    if (sheets.length || whole) setStudy((cur) => mergeSheets(cur, sheets, whole));
+    if (incoming.length || whole) mergePosts(incoming, whole);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mergePosts = (incoming, full) => setItems((cur) => {
     const map = new Map(cur.map((i) => [i.id, i]));
     const waiting = (t, id) => r.outbox.some((o) => o.t === t && o.item === id);
     const seen = new Set();
@@ -154,16 +201,17 @@ export function useEngine({ onOpenItem }) {
     // A full list is everything the bot has: a post missing from it was deleted (your own additions always stay).
     if (full && incoming.length) for (const [id, it] of map) if (!seen.has(id) && !it.mine) map.delete(id);
     return [...map.values()].sort((a, b) => (b.posted_at || b.created_at || 0) - (a.posted_at || a.created_at || 0));
-  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   const applyIncoming = useCallback((got, full, quiet) => {
     if (!got || !got.length) return;
     const known = new Set(r.items.map((i) => i.id));
-    const brandNew = got.filter((i) => !known.has(i.id) && i.kind !== 'email' && (i.created_at || 0) > Date.now() - 2 * DAY); // an old post turning up late is not news
+    const posts = got.filter((i) => !isStudy(i)); // a study sheet is not a post: no "new" sheet, no reminder
+    const brandNew = posts.filter((i) => !known.has(i.id) && i.kind !== 'email' && (i.created_at || 0) > Date.now() - 2 * DAY); // an old post turning up late is not news
     // The "N new" sheet is for news. A big batch at once is this device catching up (first sync of a new version), not news.
     if (!quiet && known.size && brandNew.length && brandNew.length <= 25) setFresh((f) => { const have = new Set(f.map((x) => x.id)); return [...f, ...brandNew.filter((x) => !have.has(x.id))].slice(0, 40); });
     merge(got, full);
-    got.forEach((it) => { if (it.dueAt && !it.submitted) scheduleReminders(it); else if (it.submitted) cancelReminders(it); });
+    posts.forEach((it) => { if (it.dueAt && !it.submitted) scheduleReminders(it); else if (it.submitted) cancelReminders(it); });
   }, [merge]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateItem = useCallback((id, patch) => setItems((cur) => cur.map((i) => (i.id === id ? { ...i, ...patch } : i))), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -492,6 +540,44 @@ export function useEngine({ onOpenItem }) {
     }
   }, [sendOp]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* ---------- study sheets ---------- */
+  /**
+   * Asks the PC for a study sheet. The request goes out like every other one (outbox -> the bot, or the iCloud inbox), as
+   *   { t: 'study', course, kind: 'custom' | 'teacher' | 'reteach' | 'notes' | 'review', n: 5..50, item: <post id or ''>, note: <text or ''> }
+   * Returns 'queued', 'duplicate' (the same course + kind + post is already being made) or 'invalid'. Until the sheet arrives the Study
+   * tab shows a "Making your sheet…" card for it (`studyReq`).
+   */
+  const requestStudy = useCallback(({ course, kind = 'custom', n = 20, item = '', note = '' } = {}) => {
+    const c = String(course || '').trim();
+    if (!c) return 'invalid';
+    const nc = niceCourse(c); // the app shows a class without its year ("P3 BIOLOGY H"); Classroom (and the PC) name it "P3 BIOLOGY H 2026-27"
+    const k = STUDY_KINDS.includes(kind) ? kind : 'custom';
+    const num = Math.max(5, Math.min(50, Math.round(Number(n)) || 20));
+    const it = String(item || '').trim();
+    const txt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    const key = [nc, k, it].join('|');
+    const have = r.studyReq[key];
+    const queued = r.outbox.some((o) => o.t === 'study' && niceCourse(o.course) === nc && o.kind === k && (o.item || '') === it);
+    if (queued || (have && Date.now() - have.at < STUDY_WAIT && !studyArrived(have, r.study))) return 'duplicate'; // do not ask twice for what is still being made
+    // The PC finds a class by the name Classroom gives it, which is what the class list it publishes holds (r.remote.classes); the short name is the fallback.
+    const named = ((r.remote && r.remote.classes) || []).find((x) => x && x.name && niceCourse(x.name) === nc);
+    const op = sendOp({ t: 'study', course: named ? String(named.name) : c, kind: k, n: num, item: it, note: txt });
+    const base = r.study.filter((s) => niceCourse(s.course) === nc).reduce((m, s) => Math.max(m, sheetStamp(s)), 0); // the sheet that answers this is newer than all of these
+    setStudyReq((cur) => ({ ...cur, [key]: { key, course: nc, kind: k, n: num, item: it, note: txt, at: Date.now(), op, base } }));
+    hot(6 * 60 * 1000);
+    return 'queued';
+  }, [sendOp]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** "Dismiss" on a card that says "Still working": forget the request (it can be asked for again). */
+  const dismissStudyReq = useCallback((key) => setStudyReq((cur) => { const n = { ...cur }; delete n[key]; return n; }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A request is finished when its sheet has arrived (or it has been waiting for hours): take it off the list.
+  useEffect(() => {
+    if (!ready) return;
+    const keep = {};
+    let dropped = false;
+    for (const [k, q] of Object.entries(r.studyReq)) { if (studyArrived(q, r.study) || Date.now() - q.at > STUDY_KEEP) dropped = true; else keep[k] = q; }
+    if (dropped) setStudyReq(keep);
+  }, [ready, study]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* ---------- your own items (live on this device only) ---------- */
   const addItem = useCallback((d) => {
     const now = Date.now();
@@ -580,11 +666,11 @@ export function useEngine({ onOpenItem }) {
   }, [applyIncoming, sync]);
 
   return useMemo(() => ({
-    ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push,
+    ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq,
     api: apiRef.current, canSend: net.mode === 'bot' || cloud.canWrite(ck), canWriteCloud: cloud.canWrite(ck), canReadCloud: cloud.canRead(ck),
     notify, sync, refresh: () => sync({ manual: true }), setFresh, updateItem, onSaved, getFile, wantFile,
     addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem,
-    onAuth, signOut, setSchoolMode, applyIncoming,
-  }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push,
-    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, onAuth, signOut, setSchoolMode, applyIncoming]);
+    requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, applyIncoming,
+  }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq,
+    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, applyIncoming]);
 }

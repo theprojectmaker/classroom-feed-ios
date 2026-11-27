@@ -1,0 +1,712 @@
+// The Study tab: the review and teaching sheets your PC writes after each class (and the ones you ask for), grouped by day and class, with
+// progress; and the sheet itself, in three ways: Learn (the teaching), Practice (one question at a time, marked as you go) and All questions.
+// Looks like the rest of the app (Google Classroom's colours and Google Sans, Classroom's cards and tabs).
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { AppCtx } from '../ctx';
+import { T, classTone } from '../theme';
+import { Btn, Chip, Empty, GroupHead, IconBtn, MIcon, Pill, Progress, Tabs, Text, niceCourse, useLayoutWidth, useNow, whenLabel } from '../ui';
+import { byClassroomOrder, classSection, useClassList } from '../classes';
+import { studyView } from '../conn';
+import { QuillBtn, QuillZip } from '../quillui';
+import { DText, Para, RequestSheet, afterMenu, tick, webDir } from '../studyui';
+import { sendFileToQuill } from '../quill';
+import { KIND_ICON, KIND_TONE, STUDY_KEEP, STUDY_WAIT, TYPE_LABEL, answerOf, cleanSubtitle, dayLabel, dayOf, dirStyle, kindLabel, longDay, parseSheet, pdfOf, progOf, resetSheetProg, setSheetProg, sheetStats, studyArrived, useProg } from '../study';
+
+const LAST = { cls: '' }; // the class chosen on the Study list is still chosen when you come back from a sheet
+const letterOf = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
+const chunk = (list, k) => { const out = []; for (let i = 0; i < list.length; i += k) out.push(list.slice(i, i + k)); return out; };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const BIG = { height: 48, borderRadius: 24 }; // main buttons here are 48 high (the app's own are 40): quicker to hit while studying
+
+/* ======================================================================= the list */
+
+/** The round badge of a class, as in the side menu. */
+function ClassLabel({ name }) {
+  const tone = classTone(name), sec = classSection(name);
+  return (
+    <View style={s.clsRow}>
+      <View style={[s.clsDot, { backgroundColor: tone.bg }]}><Text style={[s.clsDotTxt, { color: tone.fg }]}>{letterOf(name)}</Text></View>
+      <Text style={s.clsName} numberOfLines={1}>{niceCourse(name)}</Text>
+      {!!sec && <Text style={s.clsSec} numberOfLines={1}>{sec}</Text>}
+    </View>
+  );
+}
+
+/** One sheet in the list: title, subtitle, kind, number of questions, a PDF mark and how far you are. */
+function SheetCard({ row, p, fresh, onOpen, onMore }) {
+  const { item, sheet, ok } = row;
+  const tone = classTone(item.course);
+  const kind = ok ? sheet.kind : 'review';
+  const stt = ok ? sheetStats(sheet, p) : null;
+  const sub = ok ? cleanSubtitle(sheet.subtitle) : 'This sheet could not be read';
+  const done = stt && stt.answered > 0 && stt.got === stt.total;
+  return (
+    <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`${ok ? sheet.title : item.title}, ${ok ? plural(sheet.questions.length, 'question') : ''}`} style={({ pressed }) => [s.card, pressed && { opacity: 0.85 }]}>
+      <View style={[s.cardIcon, { backgroundColor: done ? T.greenSoft : tone.bg }]}><MIcon n={done ? 'check' : KIND_ICON[kind] || KIND_ICON.review} s={22} c={done ? T.green : tone.fg} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.cardTitle} numberOfLines={2}>{ok ? sheet.title : item.title}</Text>
+        {!!sub && <Text style={[s.cardSub, !ok && { color: T.red }]} numberOfLines={2}>{sub}</Text>}
+        <View style={s.meta}>
+          <Pill label={kindLabel(kind)} tone={KIND_TONE[kind] || 'gray'} />
+          {ok && <Text style={s.metaTxt}>{plural(sheet.questions.length, 'question')}</Text>}
+          {!!pdfOf(item) && <View style={s.pdf}><MIcon n="file-pdf-box" s={18} c="#D93025" /><Text style={s.metaTxt}>PDF</Text></View>}
+          {fresh && <Pill label="New" tone="blue" />}
+        </View>
+        {ok && (stt.answered === 0
+          ? <Text style={s.notStarted}>Not started</Text>
+          : (
+            <View style={s.progRow}>
+              <Progress value={stt.got / stt.total} color={done ? T.greenFill : T.brand} style={{ flex: 1, backgroundColor: '#fff' }} />
+              <Text style={[s.progTxt, done && { color: T.green }]}>{stt.got} of {stt.total} got it</Text>
+            </View>
+          ))}
+      </View>
+      <IconBtn mi="dots-vertical" onPress={onMore} size={22} style={{ marginRight: -10, alignSelf: 'flex-start' }} />
+    </Pressable>
+  );
+}
+
+/** A sheet that was asked for and is being written: a spinner while it is, a note once it has taken long. */
+function PendingCard({ q, view, onDismiss }) {
+  const tone = classTone(q.course);
+  return (
+    <View style={[s.card, s.cardPending]}>
+      <View style={[s.cardIcon, { backgroundColor: tone.bg }]}>{view.late ? <MIcon n="clock-outline" s={22} c={tone.fg} /> : <ActivityIndicator size="small" color={tone.fg} />}</View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.cardTitle}>{view.title}</Text>
+        <Text style={s.cardSub} numberOfLines={2}>{niceCourse(q.course)}{q.note ? ` · ${q.note}` : ''}</Text>
+        <Text style={[s.cardSub, { marginTop: 4 }]}>{view.line}</Text>
+      </View>
+      {view.late && <Btn small kind="ghost" label="Dismiss" onPress={onDismiss} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />}
+    </View>
+  );
+}
+
+/** Geometry only: more practice on today's lesson (the PC picks the material: today's, or the last day that had any). */
+function TeacherCard({ course, busy, onAsk }) {
+  const tone = classTone(course);
+  return (
+    <View style={[s.teacher, { backgroundColor: tone.bg }]}>
+      <View style={[s.tGlow, { backgroundColor: tone.solid }]} />
+      <View style={s.tTop}>
+        <View style={s.tIcon}><MIcon n="human-male-board" s={28} c={tone.fg} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.tTitle}>Study teacher</Text>
+          <Text style={s.tSub}>More practice on today’s lesson</Text>
+        </View>
+      </View>
+      <Text style={s.tTxt}>Ten practice problems on today’s material (or the last day that had any), with the method explained first.</Text>
+      <Btn mi="lightning-bolt-outline" label={busy ? 'Writing your problems…' : 'Give me practice problems'} loading={busy} onPress={onAsk} style={[BIG, { alignSelf: 'flex-start' }]} />
+    </View>
+  );
+}
+
+export function StudyScreen() {
+  const e = useContext(AppCtx);
+  const { study, studyReq, items, openSheet, refresh, refreshing } = e;
+  const prog = useProg();
+  const now = useNow(15000);
+  const { width } = useWindowDimensions();
+  const [cw, onPageLayout] = useLayoutWidth(width - (e.sideW || 0));
+  const [cls, setClsRaw] = useState(LAST.cls);
+  const setCls = (v) => { LAST.cls = v; setClsRaw(v); };
+  const [asking, setAsking] = useState(false);
+  const [zip, setZip] = useState(null); // 'today' | 'week': a Send to Quill zip is being set up
+  const classes = useClassList(items);
+  const narrow = cw < 600;
+  const cols = cw >= 920 ? 2 : 1;
+
+  const rows = useMemo(() => study.map((item) => { const r = parseSheet(item); return { item, ok: r.ok, sheet: r.sheet, day: dayOf(item, r.sheet), course: niceCourse(item.course) }; }), [study]);
+  // every class there is (Classroom's own order), then any a sheet names that the list does not
+  const allCourses = useMemo(() => [...new Set([...classes.map((c) => c.name), ...rows.map((r) => r.course)])], [classes, rows]);
+  const sheetCourses = useMemo(() => allCourses.filter((c) => rows.some((r) => r.course === c)), [allCourses, rows]);
+  const geo = allCourses.filter((c) => /geometry/i.test(c) && (!cls || cls === c));
+  const shown = rows.filter((r) => !cls || r.course === cls);
+  const pend = Object.values(studyReq || {}).filter((q) => now - q.at < STUDY_KEEP && !studyArrived(q, study) && (!cls || niceCourse(q.course) === cls)).sort((a, b) => b.at - a.at);
+  const teacherBusy = (c) => pend.some((q) => q.kind === 'teacher' && niceCourse(q.course) === c && now - q.at < STUDY_WAIT);
+
+  const groups = useMemo(() => {
+    const days = new Map();
+    for (const r of shown) {
+      if (!days.has(r.day)) days.set(r.day, new Map());
+      const byCls = days.get(r.day);
+      if (!byCls.has(r.course)) byCls.set(r.course, []);
+      byCls.get(r.course).push(r);
+    }
+    return [...days].sort((a, b) => b[0] - a[0]).map(([day, byCls]) => ({
+      day, count: [...byCls.values()].reduce((n, l) => n + l.length, 0),
+      classes: [...byCls].map(([name, list]) => ({ name, list: list.sort((a, b) => (b.item.posted_at || b.item.created_at || 0) - (a.item.posted_at || a.item.created_at || 0)) }))
+        .sort((a, b) => byClassroomOrder({ name: a.name }, { name: b.name })),
+    }));
+  }, [shown]);
+
+  const askTeacher = (course) => { const r = e.requestStudy({ course, kind: 'teacher', n: 10 }); e.notify(r === 'duplicate' ? 'Already asked: your PC is writing those problems.' : 'Asked your PC for practice problems. They show up here in about a minute.'); };
+  const quillMenu = () => e.openMenu([
+    { label: 'Today’s work', mi: 'calendar-today', onPress: () => afterMenu(() => setZip('today')) },
+    { label: 'This week', mi: 'calendar-week', onPress: () => afterMenu(() => setZip('week')) },
+  ]);
+  const moreFor = (row) => () => {
+    const f = pdfOf(row.item), st = row.ok ? sheetStats(row.sheet, progOf(prog, row.item)) : null;
+    e.openMenu([
+      { label: 'Open the sheet', mi: 'book-open-page-variant-outline', onPress: () => openSheet(row.item.id) },
+      ...(f ? [{ label: 'Send to Quill', mi: 'notebook-edit-outline', onPress: () => afterMenu(() => sendFileToQuill(e, f)) }, { label: 'Open the PDF', mi: 'file-pdf-box', onPress: () => afterMenu(() => e.openPreview(f, row.item.files)) }] : []),
+      ...(st && st.answered ? [{ label: 'Start over', mi: 'restart', onPress: () => resetSheetProg(row.item) }] : []),
+    ]);
+  };
+  const isFresh = (item) => { const p = prog[item.id]; return !(p && p.u === (item.updated_at || 0) && p.seen) && now - Math.max(item.updated_at || 0, item.posted_at || 0, item.created_at || 0) < 3 * 86400000; };
+
+  const chips = (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} style={{ flex: 1 }}>
+      <Chip label="All classes" on={!cls} onPress={() => setCls('')} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />
+      {sheetCourses.map((c) => <Chip key={c} label={c} on={cls === c} onPress={() => setCls(c)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />)}
+    </ScrollView>
+  );
+  const buttons = (
+    <View style={s.btns}>
+      <Btn mi="plus" label="New sheet" onPress={() => setAsking(true)} style={BIG} />
+      <Btn kind="soft" mi="notebook-edit-outline" label="Send to Quill" onPress={quillMenu} style={BIG} />
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
+      <ScrollView contentContainerStyle={s.page} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={T.faint} />}>
+        <View style={s.wrap}>
+          {geo.map((c) => <TeacherCard key={c} course={c} busy={teacherBusy(c)} onAsk={() => askTeacher(c)} />)}
+
+          {narrow ? (<>{buttons}<View style={{ marginHorizontal: -16 }}>{chips}</View></>) : (<View style={s.topRow}>{chips}{buttons}</View>)}
+
+          {pend.length > 0 && (
+            <View style={{ marginTop: 8 }}>
+              {pend.map((q) => <PendingCard key={q.key} q={q} view={studyView(e, q, now)} onDismiss={() => e.dismissStudyReq(q.key)} />)}
+            </View>
+          )}
+
+          {groups.length === 0 && pend.length === 0 && (
+            <Empty icon="book-outline" title={cls ? 'No sheets for this class yet' : 'No study sheets yet'}
+              text="After each class, the sheets for that class show up here: questions on what was posted, with the teaching if you need it. You can also ask for one yourself.">
+              <View style={{ marginTop: 14 }}><Btn mi="plus" label="New sheet" onPress={() => setAsking(true)} style={BIG} /></View>
+            </Empty>
+          )}
+
+          {groups.map((g) => (
+            <View key={g.day} style={{ marginTop: 18 }}>
+              <GroupHead title={dayLabel(g.day)} count={g.count} />
+              <View style={s.rule} />
+              {g.classes.map((c) => (
+                <View key={c.name} style={{ marginTop: 14 }}>
+                  <ClassLabel name={c.name} />
+                  {chunk(c.list, cols).map((rr, ri) => (
+                    <View key={ri} style={s.gridRow}>
+                      {rr.map((row) => (
+                        <View key={row.item.id} style={{ flex: 1, minWidth: 0 }}>
+                          <SheetCard row={row} p={progOf(prog, row.item)} fresh={isFresh(row.item)} onOpen={() => openSheet(row.item.id)} onMore={moreFor(row)} />
+                        </View>
+                      ))}
+                      {Array.from({ length: cols - rr.length }).map((_, k) => <View key={'pad' + k} style={{ flex: 1 }} />)}
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+      {asking && <RequestSheet courses={cls ? [cls, ...allCourses.filter((c) => c !== cls)] : allCourses} onClose={() => setAsking(false)} />}
+      {!!zip && <QuillZip scope={zip} onClose={() => setZip(null)} />}
+    </View>
+  );
+}
+
+/* ======================================================================= one sheet */
+
+/** One multiple-choice answer (or True / False): a tall pill that turns green or red once the question is answered. */
+function Choice({ letter, text, state, rtl, onPress, disabled }) {
+  const ok = state === 'right', bad = state === 'wrong', picked = state === 'picked';
+  const back = ok ? T.greenSoft : bad ? T.redSoft : picked ? T.brandSoft : '#fff';
+  const edge = ok ? T.greenFill : bad ? T.red : picked ? T.brand : '#747775';
+  const hebrew = dirStyle(text, rtl).writingDirection === 'rtl'; // a Hebrew answer: the letter sits on the right, next to the text
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${letter}. ${text}`} accessibilityState={{ selected: ok || bad || picked, disabled }}
+      style={({ pressed }) => [s.choice, hebrew && { flexDirection: 'row-reverse' }, { backgroundColor: back, borderColor: edge }, (ok || bad || picked) && { borderWidth: 2 }, state === 'dim' && { opacity: 0.5 }, pressed && !disabled && { backgroundColor: T.tonal }]}>
+      <View style={[s.letter, { backgroundColor: ok ? T.greenFill : bad ? T.red : picked ? T.brand : T.tonal2 }]}>
+        {ok ? <MIcon n="check" s={18} c="#fff" /> : bad ? <MIcon n="close" s={18} c="#fff" /> : <Text style={[s.letterTxt, picked && { color: '#fff' }]}>{letter}</Text>}
+      </View>
+      <DText selectable={false} text={text} fallback={rtl} style={[s.choiceTxt, { flex: 1 }, ok && { color: T.green, fontWeight: '500' }, bad && { color: T.red }]}>{text}</DText>
+    </Pressable>
+  );
+}
+
+/** "Based on: …": what the sheet was made from. A title that is a post in the library opens that post. */
+function BasedOn({ sources }) {
+  const e = useContext(AppCtx);
+  const list = sources.filter((x) => x.title);
+  if (!list.length) return null;
+  const shown = list.slice(0, 3);
+  return (
+    <Text style={s.based} numberOfLines={2}>
+      Based on:{' '}
+      {shown.map((x, i) => (
+        <Text key={x.id || i}>
+          {i > 0 ? ', ' : ''}
+          {x.id && e.items.some((it) => it.id === x.id)
+            ? <Text style={s.basedLink} onPress={() => e.openItem(x.id)} accessibilityRole="link">{x.title}</Text>
+            : x.title}
+        </Text>
+      ))}
+      {list.length > shown.length ? ` and ${list.length - shown.length} more` : ''}
+    </Text>
+  );
+}
+
+/** The teaching: a card for each block (heading, then the text with its bullets). */
+function Teach({ sheet }) {
+  return sheet.teach.map((b, i) => (
+    <View key={i} style={s.tCard}>
+      {!!b.h && <DText style={s.tHead}>{b.h}</DText>}
+      <Para text={b.t} size={17} />
+    </View>
+  ));
+}
+
+function Learn({ sheet, onPractice }) {
+  const nQ = sheet.questions.length;
+  return (
+    <View>
+      {sheet.topics.length > 0 && <View style={s.topics}>{sheet.topics.map((t, i) => <View key={i} style={s.topic}><DText style={s.topicTxt}>{t}</DText></View>)}</View>}
+      {!sheet.teach.length && !sheet.tips.length && (
+        <View style={s.quiet}><MIcon n="lightbulb-on-outline" s={24} c={T.faint} /><Text style={s.quietTxt}>This sheet has no notes to read. Go straight to the questions.</Text></View>
+      )}
+      <Teach sheet={sheet} />
+      {sheet.tips.length > 0 && (
+        <View style={s.tips}>
+          <View style={s.tipsHead}><MIcon n="lightbulb-on-outline" s={22} c={T.brandOn} /><Text style={s.tipsTitle}>How to review this</Text></View>
+          {sheet.tips.map((t, i) => (
+            <View key={i} style={s.tip}><Text style={s.tipN}>{i + 1}</Text><DText style={s.tipTxt} selectable>{t}</DText></View>
+          ))}
+        </View>
+      )}
+      {nQ > 0 && <Btn mi="play" label={`Start practice · ${plural(nQ, 'question')}`} onPress={onPractice} style={[BIG, s.cta]} />}
+    </View>
+  );
+}
+
+/** What you did on the sheet: the score, what to revisit, and what to do next. */
+function Summary({ item, sheet, p, run, byN, all, onTop }) {
+  const stt = sheetStats(sheet, p);
+  const runGot = run.filter((n) => p.got[n] === 1).length;
+  const part = run.length < stt.total;
+  const pct = Math.round((runGot / Math.max(1, run.length)) * 100);
+  const topics = new Map();
+  for (const n of stt.missed) { const t = (byN.get(n) || {}).topic; if (t) topics.set(t, (topics.get(t) || 0) + 1); }
+  const missedQs = stt.missed.map((n) => byN.get(n)).filter(Boolean);
+  const tone = pct >= 90 ? T.green : pct >= 70 ? T.amber : T.red;
+  const msg = pct === 100 ? 'Perfect. You know this one.' : pct >= 90 ? 'Excellent. Nearly there.' : pct >= 70 ? 'Good work. Look at what you missed, then try those again.' : 'Keep going. Redo the ones you missed: it sticks the second time.';
+  return (
+    <View>
+      <View style={s.score}>
+        <Text style={[s.scoreBig, { color: tone }]}>{runGot} of {run.length}</Text>
+        <Text style={s.scoreSub}>{part ? 'this round' : 'got it'} · {pct}%</Text>
+        {part && <Text style={s.scoreSub}>Overall on this sheet: {stt.got} of {stt.total} got it</Text>}
+        <Text style={s.scoreMsg}>{msg}</Text>
+      </View>
+      {topics.size > 0 && (
+        <View style={{ marginTop: 18 }}>
+          <Text style={s.h2}>To look at again</Text>
+          <View style={s.topics}>{[...topics].map(([t, n]) => <View key={t} style={[s.topic, { backgroundColor: T.redSoft }]}><DText text={t} style={[s.topicTxt, { color: T.red }]}>{t}{n > 1 ? ` · ${n}` : ''}</DText></View>)}</View>
+        </View>
+      )}
+      <View style={s.sumBtns}>
+        {stt.missed.length > 0 && <Btn mi="restart" label={`Redo the ${stt.missed.length === 1 ? 'one' : stt.missed.length} I missed`} onPress={() => { setSheetProg(item, { run: stt.missed.slice(), idx: 0, cur: null }); onTop(); }} style={BIG} />}
+        <Btn kind={stt.missed.length ? 'outline' : 'primary'} mi="refresh" label="Start over" onPress={() => { setSheetProg(item, { got: {}, run: all, idx: 0, cur: null }); onTop(); }} style={BIG} />
+      </View>
+      {missedQs.length > 0 && (
+        <View style={{ marginTop: 22 }}>
+          <Text style={s.h2}>What you missed</Text>
+          {missedQs.slice(0, 12).map((q) => (
+            <View key={q.n} style={s.missed}>
+              <DText fallback={sheet.rtl} style={s.missedQ} selectable>{q.q}</DText>
+              <Text style={s.missedL}>Answer</Text>
+              <Para text={q.a} size={15} rtl={sheet.rtl} />
+            </View>
+          ))}
+          {missedQs.length > 12 && <Text style={s.fine}>and {missedQs.length - 12} more: see All questions.</Text>}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Practice: one question at a time. Multiple choice and True / False are marked at once; the written kinds show the answer, then you say how it went. */
+function Practice({ item, sheet, p, onTop, onReveal }) {
+  const qs = sheet.questions, total = qs.length, rtl = sheet.rtl;
+  const byN = useMemo(() => new Map(qs.map((q) => [q.n, q])), [qs]);
+  const all = useMemo(() => qs.map((q) => q.n), [qs]);
+  const run = useMemo(() => (p.run && p.run.length ? p.run.filter((n) => byN.has(n)) : all), [p.run, byN, all]);
+  const idx = p.run ? Math.min(p.idx || 0, run.length) : 0;
+  const stt = sheetStats(sheet, p);
+  const started = !!p.run || stt.answered > 0;
+  const finished = !!p.run && idx >= run.length;
+  const q = finished ? null : byN.get(run[idx]);
+  const cur = p.cur && q && p.cur.n === q.n ? p.cur : null;
+  const [intro, setIntro] = useState(true);
+  const [typed, setTyped] = useState('');
+  const [hint, setHint] = useState(false);
+  useEffect(() => { setTyped((cur && cur.typed) || ''); setHint(false); }, [q ? q.n : 0, p.run]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!total) return <View style={s.quiet}><MIcon n="help-circle-outline" s={24} c={T.faint} /><Text style={s.quietTxt}>This sheet has no questions.</Text></View>;
+  if (!started && intro && sheet.kind === 'teacher' && sheet.teach.length) {
+    return (
+      <View>
+        <View style={s.quiet}><MIcon n="human-male-board" s={24} c={T.brand} /><Text style={[s.quietTxt, { color: T.ink }]}>Read the method first, then try the problems.</Text></View>
+        <Teach sheet={sheet} />
+        <Btn mi="play" label={`Start the problems · ${plural(total, 'question')}`} onPress={() => { setIntro(false); onTop(); }} style={[BIG, s.cta]} />
+      </View>
+    );
+  }
+  if (finished) return <Summary item={item} sheet={sheet} p={p} run={run} byN={byN} all={all} onTop={onTop} />;
+
+  const put = (patch) => setSheetProg(item, patch);
+  const base = { run: p.run || all };
+  const ans = answerOf(q);
+  const picked = cur && cur.pick != null ? cur.pick : null;
+  const answered = !!(cur && cur.done);
+  const shown = answered || !!(cur && cur.shown);
+  const last = idx + 1 >= run.length;
+  const mark = (ok, extra) => { tick(ok ? 'ok' : 'bad'); put({ ...base, idx, got: { ...p.got, [q.n]: ok ? 1 : 0 }, cur: { n: q.n, ...extra, done: true, ok } }); onReveal(); }; // marked: the answer and why appear
+  const reveal = (extra) => { tick('tap'); put({ ...base, idx, cur: { n: q.n, shown: true, typed, ...extra } }); onReveal(); };                            // shown: you mark it yourself
+  const next = () => put({ ...base, idx: idx + 1, cur: null });
+  const grade = (ok) => { tick(ok ? 'ok' : 'bad'); put({ ...base, idx: idx + 1, got: { ...p.got, [q.n]: ok ? 1 : 0 }, cur: null }); };
+  const choose = (value) => (ans && (ans.kind === 'mc' ? ans.index : ans.value) !== undefined ? mark(value === (ans.kind === 'mc' ? ans.index : ans.value), { pick: value }) : reveal({ pick: value }));
+  const isSelf = shown && !answered; // the answer is up and waiting for "I got it" / "Missed it"
+  const redo = run.length < total;
+  const stateOf = (value, isRight) => (answered ? (isRight ? 'right' : value === picked ? 'wrong' : 'dim') : shown && picked === value ? 'picked' : 'idle');
+
+  return (
+    <View>
+      <View style={s.pTop}>
+        <Text style={s.pCount}>{redo ? 'Redo · ' : ''}Question {idx + 1} of {run.length}</Text>
+        <Text style={s.pGot}>{stt.got} of {total} right</Text>
+      </View>
+      <Progress value={idx / run.length} style={{ marginTop: 8, backgroundColor: T.tonal2 }} />
+
+      <View style={s.qCard}>
+        <View style={s.qMeta}>
+          <Text style={s.qType}>{TYPE_LABEL[q.type] || 'Question'}</Text>
+          {!!q.topic && <DText style={s.qTopic} numberOfLines={1}>{q.topic}</DText>}
+        </View>
+        <DText selectable fallback={rtl} style={s.qText}>{q.q}</DText>
+
+        {q.type === 'mc' && (
+          <View style={{ gap: 10, marginTop: 18 }}>
+            {q.choices.map((c, i) => <Choice key={i} letter={String.fromCharCode(65 + i)} text={c} rtl={rtl} state={stateOf(i, !!ans && ans.kind === 'mc' && i === ans.index)} disabled={shown} onPress={() => choose(i)} />)}
+          </View>
+        )}
+        {q.type === 'tf' && (
+          <View style={s.tfRow}>
+            {[true, false].map((v) => (
+              <View key={String(v)} style={{ flex: 1 }}>
+                <Choice letter={v ? 'T' : 'F'} text={v ? 'True' : 'False'} state={stateOf(v, !!ans && ans.kind === 'tf' && ans.value === v)} disabled={shown} onPress={() => choose(v)} />
+              </View>
+            ))}
+          </View>
+        )}
+        {q.type !== 'mc' && q.type !== 'tf' && !shown && (
+          <TextInput value={typed} onChangeText={setTyped} multiline placeholder="Type your answer (optional), or just think it through" placeholderTextColor={T.faint}
+            style={[s.input, dirStyle(typed, rtl)]} {...webDir(dirStyle(typed, rtl))} textAlignVertical="top" />
+        )}
+
+        {!shown && !!q.hint && (
+          <View style={{ marginTop: 12 }}>
+            <Btn small kind="ghost" mi="lightbulb-on-outline" label={hint ? 'Hide the hint' : 'Hint'} onPress={() => setHint((h) => !h)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} style={{ alignSelf: 'flex-start', paddingHorizontal: 8 }} />
+            {hint && <View style={s.hint}><DText style={s.hintTxt}>{q.hint}</DText></View>}
+          </View>
+        )}
+
+        {q.type !== 'mc' && q.type !== 'tf' && !shown && <Btn mi="eye-outline" label="Show answer" onPress={() => reveal()} style={[BIG, { marginTop: 14 }]} />}
+        {shown && q.type !== 'mc' && q.type !== 'tf' && !!(cur && cur.typed) && (
+          <View style={s.mine}><Text style={s.ansL}>Your answer</Text><DText selectable fallback={rtl} style={s.mineTxt}>{cur.typed}</DText></View>
+        )}
+
+        {answered && (
+          <View style={[s.fb, cur.ok ? s.fbOk : s.fbBad]}>
+            <View style={s.fbHead}>
+              <MIcon n={cur.ok ? 'check-circle' : 'close-circle'} s={24} c={cur.ok ? T.green : T.red} />
+              <Text style={[s.fbTitle, { color: cur.ok ? T.green : T.red }]}>{cur.ok ? 'Correct' : 'Not quite'}</Text>
+            </View>
+            {!cur.ok && <DText selectable text={q.a} fallback={rtl} style={s.fbLine}>The answer is <Text style={{ fontWeight: '500' }}>{q.a}</Text></DText>}
+            {!!q.why && <Para text={q.why} size={15} style={{ marginTop: 6 }} />}
+          </View>
+        )}
+        {isSelf && (
+          <View style={s.ans}>
+            <Text style={s.ansL}>Answer</Text>
+            <Para text={q.a || 'No model answer on this sheet.'} size={17} rtl={rtl} />
+            {!!q.why && (<><Text style={[s.ansL, { marginTop: 14 }]}>Why</Text><Para text={q.why} size={15} color={T.sub} /></>)}
+          </View>
+        )}
+      </View>
+
+      {answered && <Btn label={last ? 'See my results' : 'Next question'} iconRight="arrow-forward" onPress={next} style={[BIG, s.cta]} />}
+      {isSelf && (
+        <View style={s.gradeRow}>
+          <Btn kind="gray" mi="close" label="Missed it" onPress={() => grade(false)} style={[BIG, { flex: 1 }]} />
+          <Btn kind="green" mi="check" label="I got it" onPress={() => grade(true)} style={[BIG, { flex: 1 }]} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Every question in a list, answers hidden behind a tap: for skimming. */
+function AllQuestions({ sheet, p }) {
+  const [open, setOpen] = useState({});
+  const [every, setEvery] = useState(false);
+  const rtl = sheet.rtl;
+  return (
+    <View>
+      <View style={s.allBar}>
+        <Text style={s.allCount}>{plural(sheet.questions.length, 'question')}</Text>
+        <Btn small kind="soft" mi={every ? 'eye-off-outline' : 'eye-outline'} label={every ? 'Hide all answers' : 'Show all answers'} onPress={() => { setEvery((v) => !v); setOpen({}); }} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />
+      </View>
+      {sheet.questions.map((q, k) => {
+        const on = q.n in open ? open[q.n] : every; // a tap on one answer decides for that one; otherwise "show all" / "hide all" decides
+        const g = p.got[q.n];
+        return (
+          <View key={q.n} style={s.aCard}>
+            <View style={s.aHead}>
+              <View style={s.aNum}><Text style={s.aNumTxt}>{k + 1}</Text></View>
+              <Text style={s.aType}>{TYPE_LABEL[q.type] || 'Question'}{q.topic ? ` · ${q.topic}` : ''}</Text>
+              {g === 1 && <MIcon n="check-circle" s={20} c={T.greenFill} />}
+              {g === 0 && <MIcon n="close-circle" s={20} c={T.red} />}
+            </View>
+            <DText selectable fallback={rtl} style={s.aQ}>{q.q}</DText>
+            {q.type === 'mc' && (
+              <View style={{ gap: 6, marginTop: 10 }}>
+                {q.choices.map((c, i) => (
+                  <View key={i} style={[s.aChoice, { flexDirection: isRtlText(c, rtl) ? 'row-reverse' : 'row' }]}>
+                    <Text style={s.aLetter}>{String.fromCharCode(65 + i)}</Text>
+                    <DText selectable fallback={rtl} style={[s.aChoiceTxt, { flex: 1 }]}>{c}</DText>
+                  </View>
+                ))}
+              </View>
+            )}
+            {on ? (
+              <View style={s.ans}>
+                <Text style={s.ansL}>Answer</Text>
+                <Para text={q.a || 'No model answer on this sheet.'} size={16} rtl={rtl} />
+                {!!q.why && (<><Text style={[s.ansL, { marginTop: 12 }]}>Why</Text><Para text={q.why} size={14.5} color={T.sub} /></>)}
+                <Btn small kind="ghost" label="Hide" onPress={() => setOpen((o) => ({ ...o, [q.n]: !on }))} style={{ alignSelf: 'flex-start', marginTop: 6 }} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />
+              </View>
+            ) : (
+              <Btn kind="soft" mi="eye-outline" label="Show answer" onPress={() => setOpen((o) => ({ ...o, [q.n]: !on }))} style={[BIG, { marginTop: 12, alignSelf: 'flex-start' }]} />
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+const isRtlText = (t, rtl) => dirStyle(t, rtl).writingDirection === 'rtl';
+
+export function SheetScreen({ id }) {
+  const e = useContext(AppCtx);
+  const item = e.study.find((i) => i.id === id);
+  const prog = useProg();
+  const { width } = useWindowDimensions();
+  const [cw, onPageLayout] = useLayoutWidth(width - (e.sideW || 0));
+  const [mode, setMode] = useState(null); // the tab you picked; until then a sensible one
+  const scroller = useRef(null);
+  const parsed = useMemo(() => (item ? parseSheet(item) : { ok: false, sheet: null }), [item]);
+  const p = item ? progOf(prog, item) : null;
+  // opening a sheet marks it seen (the "New" tag and the number beside Study in the menu go)
+  useEffect(() => { if (item && !p.seen) setSheetProg(item, { seen: true }); }, [item && item.id, item && item.updated_at, p && p.seen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const top = () => scroller.current && scroller.current.scrollTo({ y: 0, animated: false });
+  useEffect(() => { top(); }, [mode, p && p.idx, p && p.run]); // a new question or tab starts at the top
+  const reveal = () => setTimeout(() => scroller.current && scroller.current.scrollToEnd({ animated: true }), 140); // the answer and the Next button come into view
+
+  if (!item) {
+    return (
+      <View style={s.none}>
+        <MIcon n="book-open-page-variant-outline" s={40} c={T.faint} />
+        <Text style={s.noneTxt}>This sheet is not here any more.</Text>
+        <Btn kind="outline" label="Back to Study" onPress={() => e.goTab('study')} style={BIG} />
+      </View>
+    );
+  }
+  const pdf = pdfOf(item);
+  const actions = (
+    <View style={s.actions}>
+      {pdf ? <QuillBtn file={pdf} style={BIG} /> : null}
+      {pdf ? <Btn kind="outline" mi="file-pdf-box" label="Open PDF" onPress={() => e.openPreview(pdf, item.files)} style={BIG} /> : <Text style={s.fine}>No printable PDF came with this sheet.</Text>}
+    </View>
+  );
+  if (!parsed.ok) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#fff' }}>
+        <ScrollView contentContainerStyle={s.sheetPage}>
+          <View style={s.wrapSheet}>
+            <View style={s.bad}><MIcon n="alert-circle-outline" s={28} c={T.red} /><Text style={s.badTitle}>This sheet could not be read</Text><Text style={s.fine}>Pull down on the Study list to refresh: your PC may be rewriting it.</Text></View>
+            {actions}
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+  const sheet = parsed.sheet, stt = sheetStats(sheet, p), tone = classTone(item.course);
+  const startMode = p.run || stt.answered ? 'practice' : sheet.teach.length || sheet.tips.length ? 'learn' : 'practice';
+  const tab = mode || startMode;
+  const meta = [plural(sheet.questions.length, 'question'), sheet.date ? longDay(sheet.date) : '', sheet.period ? `Period ${sheet.period}` : ''].filter(Boolean).join(' · ');
+  const sub = cleanSubtitle(sheet.subtitle);
+  const made = sheet.made || item.posted_at || 0;
+
+  const header = (
+    <View style={s.head}>
+      <View style={s.headTop}>
+        <View style={[s.clsPill, { backgroundColor: tone.bg }]}><Text style={[s.clsPillTxt, { color: tone.fg }]} numberOfLines={1}>{niceCourse(item.course)}</Text></View>
+        <Pill label={kindLabel(sheet.kind)} tone={KIND_TONE[sheet.kind] || 'gray'} />
+      </View>
+      <DText style={s.hTitle}>{sheet.title}</DText>
+      {!!sub && <DText style={s.hSub}>{sub}</DText>}
+      <BasedOn sources={sheet.sources} />
+      <Text style={s.hMeta}>{meta}{made ? ` · made ${whenLabel(made).toLowerCase()}` : ''}</Text>
+      {sheet.fallback && (
+        <View style={s.fallback}>
+          <MIcon n="information-outline" s={20} c={T.sub} />
+          <Text style={s.fallbackTxt}>Nothing new was posted in this class that day, so this reviews the latest notes/lab instead.</Text>
+        </View>
+      )}
+      {actions}
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
+      <Tabs fill={cw < 640} options={[['learn', 'Learn'], ['practice', 'Practice'], ['all', 'All questions']]} value={tab} onChange={setMode} />
+      <ScrollView ref={scroller} contentContainerStyle={s.sheetPage} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
+        <View style={s.wrapSheet}>
+          {tab !== 'practice' && header}
+          {tab === 'learn' && <Learn sheet={sheet} onPractice={() => setMode('practice')} />}
+          {tab === 'practice' && <View style={{ paddingTop: 14 }}><Practice item={item} sheet={sheet} p={p} onTop={top} onReveal={reveal} /></View>}
+          {tab === 'all' && <AllQuestions sheet={sheet} p={p} />}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 140 },
+  sheetPage: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 56 }, // (little room under a sheet, so scrolling to the Next button keeps the question in view)
+  wrap: { width: '100%', maxWidth: 1060, alignSelf: 'center' },
+  wrapSheet: { width: '100%', maxWidth: 780, alignSelf: 'center' },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
+  btns: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4, marginBottom: 4 },
+  chips: { gap: 8, paddingVertical: 8, paddingHorizontal: 16, alignItems: 'center' },
+  rule: { height: 1, backgroundColor: T.line },
+  clsRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  clsDot: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  clsDotTxt: { fontSize: 13, fontWeight: '500', lineHeight: 17 },
+  clsName: { flexShrink: 1, fontSize: 14, fontWeight: '500', color: T.sub },
+  clsSec: { fontSize: 12, color: T.faint },
+  gridRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
+  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, backgroundColor: T.tonal, borderRadius: 16, padding: 16 },
+  cardPending: { backgroundColor: '#fff', borderWidth: 1, borderColor: T.line, borderStyle: 'dashed', marginBottom: 12, alignItems: 'center' },
+  cardIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  cardTitle: { fontSize: 16, fontWeight: '500', color: T.ink, lineHeight: 22 },
+  cardSub: { fontSize: 13, color: T.sub, lineHeight: 18, marginTop: 2 },
+  meta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 10 },
+  metaTxt: { fontSize: 13, color: T.sub },
+  pdf: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  notStarted: { fontSize: 13, color: T.faint, marginTop: 10 },
+  progRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  progTxt: { fontSize: 13, fontWeight: '500', color: T.sub },
+  teacher: { borderRadius: 24, padding: 20, marginBottom: 12, overflow: 'hidden', gap: 12 },
+  tGlow: { position: 'absolute', right: -50, top: -70, width: 200, height: 200, borderRadius: 100, opacity: 0.16 },
+  tTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  tIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#ffffff99', alignItems: 'center', justifyContent: 'center' },
+  tTitle: { fontSize: 22, color: T.ink, lineHeight: 28 },
+  tSub: { fontSize: 14, fontWeight: '500', color: T.ink, marginTop: 1 },
+  tTxt: { fontSize: 14, color: T.ink, lineHeight: 20 },
+
+  head: { paddingTop: 8, paddingBottom: 6 },
+  headTop: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+  clsPill: { paddingHorizontal: 12, height: 28, borderRadius: 14, justifyContent: 'center', maxWidth: '80%' },
+  clsPillTxt: { fontSize: 13, fontWeight: '500' },
+  hTitle: { fontSize: 28, lineHeight: 36, color: T.ink, marginTop: 12 },
+  hSub: { fontSize: 16, color: T.sub, marginTop: 4, lineHeight: 22 },
+  hMeta: { fontSize: 13, color: T.faint, marginTop: 8 },
+  based: { fontSize: 14, color: T.sub, marginTop: 8, lineHeight: 20 },
+  basedLink: { color: T.brand, fontWeight: '500' },
+  fallback: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 14, padding: 12, borderRadius: 12, backgroundColor: T.tonal },
+  fallbackTxt: { flex: 1, fontSize: 13.5, lineHeight: 19, color: T.sub },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16, alignItems: 'center' },
+  fine: { fontSize: 13, color: T.sub, lineHeight: 18 },
+  topics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  topic: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: T.tonal },
+  topicTxt: { fontSize: 13, fontWeight: '500', color: T.sub },
+  quiet: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 16, backgroundColor: T.tonal, marginTop: 16 },
+  quietTxt: { flex: 1, fontSize: 15, color: T.sub, lineHeight: 21 },
+  tCard: { backgroundColor: T.tonal, borderRadius: 20, padding: 20, marginTop: 16 },
+  tHead: { fontSize: 20, lineHeight: 27, color: T.ink, marginBottom: 10 },
+  tips: { backgroundColor: T.brandSoft, borderRadius: 20, padding: 20, marginTop: 16, gap: 10 },
+  tipsHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  tipsTitle: { fontSize: 18, color: T.brandOn },
+  tip: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  tipN: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#fff', textAlign: 'center', fontSize: 13, lineHeight: 24, fontWeight: '500', color: T.brandOn, overflow: 'hidden' },
+  tipTxt: { flex: 1, fontSize: 15.5, lineHeight: 23, color: T.brandOn },
+  cta: { marginTop: 20, alignSelf: 'stretch' },
+
+  pTop: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+  pCount: { fontSize: 14, fontWeight: '500', color: T.ink },
+  pGot: { fontSize: 13, color: T.sub },
+  qCard: { marginTop: 16, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: T.line, padding: 20 },
+  qMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  qType: { fontSize: 12, fontWeight: '500', color: T.brandOn, backgroundColor: T.brandSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, overflow: 'hidden' },
+  qTopic: { flex: 1, fontSize: 13, color: T.sub },
+  qText: { fontSize: 21, lineHeight: 30, color: T.ink },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1 },
+  letter: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  letterTxt: { fontSize: 14, fontWeight: '500', color: T.sub },
+  choiceTxt: { fontSize: 17, lineHeight: 24, color: T.ink },
+  tfRow: { flexDirection: 'row', gap: 12, marginTop: 18 },
+  input: { minHeight: 110, maxHeight: 280, marginTop: 18, borderRadius: 12, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12, fontSize: 17, lineHeight: 24, color: T.ink, fontFamily: 'GoogleSans_400Regular', outlineStyle: 'none' },
+  hint: { marginTop: 8, padding: 12, borderRadius: 12, backgroundColor: T.amberSoft },
+  hintTxt: { fontSize: 15, lineHeight: 21, color: '#5B3400' },
+  mine: { marginTop: 16, padding: 14, borderRadius: 12, backgroundColor: T.tonal },
+  mineTxt: { fontSize: 15.5, lineHeight: 22, color: T.ink, marginTop: 2 },
+  ans: { marginTop: 16, padding: 16, borderRadius: 14, backgroundColor: T.tonal2 },
+  ansL: { fontSize: 12, fontWeight: '700', color: T.sub, letterSpacing: 0.4, textTransform: 'uppercase', marginBottom: 4 },
+  fb: { marginTop: 18, padding: 16, borderRadius: 14 },
+  fbOk: { backgroundColor: T.greenSoft },
+  fbBad: { backgroundColor: T.redSoft },
+  fbHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  fbTitle: { fontSize: 18, fontWeight: '500' },
+  fbLine: { fontSize: 16, lineHeight: 23, color: T.ink, marginTop: 8 },
+  gradeRow: { flexDirection: 'row', gap: 12, marginTop: 18 },
+  score: { alignItems: 'center', backgroundColor: T.tonal2, borderRadius: 24, padding: 28, marginTop: 8, gap: 4 },
+  scoreBig: { fontSize: 52, lineHeight: 60 },
+  scoreSub: { fontSize: 15, color: T.sub },
+  scoreMsg: { fontSize: 16, color: T.ink, textAlign: 'center', marginTop: 10, lineHeight: 23 },
+  h2: { fontSize: 20, color: T.ink, marginBottom: 4 },
+  sumBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 20 },
+  missed: { backgroundColor: T.tonal, borderRadius: 14, padding: 14, marginTop: 10 },
+  missedQ: { fontSize: 15.5, lineHeight: 22, color: T.ink, marginBottom: 8, fontWeight: '500' },
+  missedL: { fontSize: 12, fontWeight: '700', color: T.sub, letterSpacing: 0.4, textTransform: 'uppercase', marginBottom: 2 },
+  allBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  allCount: { fontSize: 14, color: T.sub },
+  aCard: { marginTop: 14, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: T.line, backgroundColor: '#fff' },
+  aHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  aNum: { width: 28, height: 28, borderRadius: 14, backgroundColor: T.brandSoft, alignItems: 'center', justifyContent: 'center' },
+  aNumTxt: { fontSize: 13, fontWeight: '500', color: T.brandOn },
+  aType: { flex: 1, fontSize: 12.5, color: T.sub },
+  aQ: { fontSize: 17, lineHeight: 25, color: T.ink },
+  aChoice: { gap: 10, alignItems: 'flex-start', paddingVertical: 2 },
+  aLetter: { width: 22, fontSize: 14, fontWeight: '500', color: T.sub, lineHeight: 22 },
+  aChoiceTxt: { fontSize: 15.5, lineHeight: 22, color: T.ink },
+  none: { flex: 1, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30 },
+  noneTxt: { fontSize: 16, color: T.sub, textAlign: 'center' },
+  bad: { alignItems: 'center', gap: 10, padding: 24, marginTop: 20, borderRadius: 16, backgroundColor: T.redSoft },
+  badTitle: { fontSize: 18, fontWeight: '500', color: T.red },
+});

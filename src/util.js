@@ -5,7 +5,10 @@ export const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0)
 // "P3 BIOLOGY H 2026-27 P3" -> "P3 BIOLOGY H": one name per class whichever route it came by.
 export const niceCourse = (s) => (String(s || '').replace(/\s*20\d{2}-\d{2}.*$/, '').trim() || String(s || 'Other').trim());
 
-export const isWork = (i) => !['material', 'announcement', 'email'].includes(i.kind);
+// A study sheet (kind 'study') is not a post: the engine keeps it out of `items` (see engine.merge) and it lives only in the Study tab.
+// It is also never "work", so even a copy that slipped into a list could not become a to-do, a missing item or a reminder.
+export const isStudy = (i) => !!i && i.kind === 'study';
+export const isWork = (i) => !['material', 'announcement', 'email', 'study'].includes(i.kind);
 export const kindOf = (i) => (i.kind === 'announcement' ? 'Announcements' : i.kind === 'material' || i.kind === 'email' ? 'Materials' : 'Classwork');
 
 /**

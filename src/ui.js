@@ -24,11 +24,11 @@ const BTN = {
 };
 const KIND = { primary: 'filled', soft: 'tonal', outline: 'outlined', ghost: 'text', dark: 'gray' };
 /** Pill button: filled (blue), tonal, outlined (blue text on a grey outline), text. The older kind names still work. */
-export function Btn({ label, onPress, kind = 'primary', icon, mi, disabled, loading, small, style, iconRight }) {
+export function Btn({ label, onPress, kind = 'primary', icon, mi, disabled, loading, small, style, iconRight, hitSlop }) {
   const k = BTN[KIND[kind] || kind] || BTN.filled;
   const fg = k.fg;
   return (
-    <Pressable onPress={onPress} disabled={disabled || loading}
+    <Pressable onPress={onPress} disabled={disabled || loading} hitSlop={hitSlop}
       style={({ pressed }) => [st.btn, small && st.btnSm, { backgroundColor: k.bg }, k.border && { borderWidth: 1, borderColor: k.border }, (disabled || loading) && { opacity: 0.45 }, pressed && { opacity: 0.75 }, style]}>
       {loading ? <ActivityIndicator size="small" color={fg} /> : mi ? <MIcon n={mi} s={small ? 16 : 18} c={fg} /> : icon ? <Icon n={icon} s={small ? 16 : 18} c={fg} /> : null}
       <Text style={[st.btnTxt, small && { fontSize: 13 }, { color: fg }]} numberOfLines={1}>{label}</Text>
@@ -146,8 +146,8 @@ export function Tabs({ options, value, onChange, style, fill = true, center }) {
 }
 export const Seg = Tabs; // the older name
 
-export const Chip = ({ label, on, onPress }) => (
-  <Pressable onPress={onPress} style={({ pressed }) => [st.chip, on && st.chipOn, pressed && { opacity: 0.7 }]}>
+export const Chip = ({ label, on, onPress, hitSlop }) => (
+  <Pressable onPress={onPress} hitSlop={hitSlop} style={({ pressed }) => [st.chip, on && st.chipOn, pressed && { opacity: 0.7 }]}>
     {on && <MIcon n="check" s={16} c={T.brandOn} />}
     <Text style={[st.chipTxt, on && { color: T.brandOn }]} numberOfLines={1}>{label}</Text>
   </Pressable>

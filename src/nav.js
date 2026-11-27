@@ -12,6 +12,7 @@ import { AppCtx } from './ctx';
 import { RAIL, SIDEBAR, T, classTone, shadow } from './theme';
 import { MIcon, Text } from './ui';
 import { classSection, useClassList } from './classes';
+import { unseenCount, useProg } from './study';
 
 const EASE = Easing.bezier(0.2, 0, 0, 1); // Material's "emphasized decelerate"
 const letterOf = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
@@ -50,6 +51,8 @@ function MenuList({ w, op, plain, rail, active, missing, enrolledOpen, onToggleE
   const e = useContext(AppCtx);
   const insets = useSafeAreaInsets();
   const classes = useClassList(e.items);
+  const prog = useProg();
+  const fresh = useMemo(() => unseenCount(e.study || [], prog), [e.study, prog]); // study sheets made in the last 3 days that you have not opened
   const scroller = useRef(null), ys = useRef({}), view = useRef({ y: 0, h: 0 });
   const inner = useMemo(() => (typeof w === 'number' ? w - 24 : Animated.subtract(w, 24)), [w]);
   const open = plain || enrolledOpen;
@@ -71,6 +74,7 @@ function MenuList({ w, op, plain, rail, active, missing, enrolledOpen, onToggleE
         <Animated.View style={{ width: inner, marginHorizontal: 12 }}>
           <Row icon="home-outline" iconOn="home" label="Home" on={active === 'classes'} onPress={() => onGo('classes')} op={op} />
           <Row icon="calendar-blank-outline" iconOn="calendar-blank" label="Calendar" on={active === 'calendar'} onPress={() => onGo('calendar')} op={op} />
+          <Row icon="book-open-page-variant-outline" iconOn="book-open-page-variant" label="Study" on={active === 'study'} badge={fresh} onPress={() => onGo('study')} op={op} />
           <Head label="Enrolled" open={enrolledOpen} plain={plain} op={op} onPress={() => (rail ? onExpand() : onToggleEnrolled())} />
           {open && <Row icon="text-box-check-outline" label="To-do" on={active === 'todo'} badge={missing} onPress={() => onGo('todo')} op={op} />}
           {open && classes.map((c) => {
