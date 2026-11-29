@@ -34,7 +34,9 @@ export function whereInfo(e, now = Date.now()) {
       : { ok: c.pcKnown ? false : null, title: c.pcKnown ? 'Your PC looks off' : 'Nothing has checked in yet', sub: c.pcLine };
   }
   const backup = fresh(i, 120000)
-    ? { ok: true, title: `Backup: ${machineName(i.id)} is ready to take over`, sub: 'If the one in charge stops, it takes over by itself within about 90 seconds, and it steps aside when that one is back.' }
+    ? (i.signedIn === false
+      ? { ok: false, title: `Backup: ${machineName(i.id)} is on, but signed out of Classroom`, sub: `It would take over if the one in charge stopped, but could not look at Classroom until you sign in there once${/^pc/i.test(String(i.id)) ? ' (run login.cmd on the PC)' : ''}.` }
+      : { ok: true, title: `Backup: ${machineName(i.id)} is ready to take over`, sub: 'If the one in charge stops, it takes over by itself within about 90 seconds, and it steps aside when that one is back.' })
     : { ok: null, title: 'No backup is ready', sub: l && fresh(l, 150000) ? 'The other computer is off, or its watcher is not running.' : 'If this one stops, nothing checks Classroom until it is back.' };
   return { known: true, ...main, backup };
 }
