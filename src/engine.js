@@ -86,6 +86,7 @@ export function useEngine({ onOpenItem }) {
   const [wanted, setWantedState] = useState({});
   const [push, setPush] = useState({ token: '', granted: null });
   const [study, setStudyState] = useState([]);   // study sheets (items of kind 'study'): kept apart from the posts, so no list, count, reminder or notification ever sees them
+  const [who, setWhoState] = useState(null);     // who looks at Classroom (the cloud server or your PC) and whether a backup is ready, read from iCloud
   const [studyReq, setStudyReqState] = useState({}); // sheets asked for that have not arrived yet: { 'course|kind|item': request }
 
   // The refs hold the truth (so background work never sees stale values); the state mirrors them for the screen.
@@ -94,6 +95,7 @@ export function useEngine({ onOpenItem }) {
   const openItemRef = useRef(onOpenItem); openItemRef.current = onOpenItem;
   const lastSync = useRef(0), botLibVer = useRef(0), cloudLibVer = useRef(0), lastFull = useRef(0), lastTick = useRef(0);
   const hotUntil = useRef(0), botSeen = useRef({ ok: null, at: 0 }), sendFailAt = useRef(0);
+  const lastWho = useRef(0);
   const autoScanAt = useRef(0), autoScanRef = useRef(() => {}); // when this app last asked the PC to scan, and the current automatic-scan check
   const syncing = useRef(false), again = useRef(false), jobRunning = useRef(false), autoSaving = useRef(false);
   const noticeTimer = useRef(null);
@@ -339,6 +341,10 @@ export function useEngine({ onOpenItem }) {
       if (mode !== 'bot' && st.ok) { mode = 'icloud'; try { await viaCloud(st.s, full); } catch { /* sending failed: the outbox keeps it for the next pass */ } }
       if (full && mode !== 'offline') lastFull.current = Date.now();
       setNet({ mode, bot: botOk, cloud: st.ok, cloudErr: st.ok ? '' : msg(st.e), at: Date.now() });
+      if (st.ok && cloud.canRead(k) && (full || Date.now() - lastWho.current > 25000)) { // who looks at Classroom: the Settings card "Where it runs"
+        lastWho.current = Date.now();
+        cloud.readWho(k).then((w) => setWhoState(w)).catch(() => { /* the card keeps what it had */ });
+      }
       if (mode !== 'offline') sayHello();
       runJobs();
       if (full && mode !== 'offline') autoSave(mode);
@@ -691,11 +697,11 @@ export function useEngine({ onOpenItem }) {
   }, [applyIncoming, sync]);
 
   return useMemo(() => ({
-    ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq,
+    ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq, who,
     api: apiRef.current, canSend: net.mode === 'bot' || cloud.canWrite(ck), canWriteCloud: cloud.canWrite(ck), canReadCloud: cloud.canRead(ck),
     notify, sync, refresh: () => sync({ manual: true }), setFresh, updateItem, onSaved, getFile, wantFile,
     addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem,
     requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming,
-  }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq,
+  }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq, who,
     notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming]);
 }

@@ -86,6 +86,16 @@ export async function readState(cfg, ms = 12000) {
   return jsonOf(rec);
 }
 
+/**
+ * Who is looking at Classroom right now: `cl-lease` (the copy in charge: {owner, role, ts, busy}) and `cl-idle` (the copy waiting to take over:
+ * {id, role, ts}). Both are tiny, written by the checker machines, and may not exist (one machine, or not started yet).
+ */
+export async function readWho(cfg, ms = 12000) {
+  const recs = await ckLookup(cfg, ['cl-lease', 'cl-idle'], ms);
+  const by = (n) => jsonOf(recs.find((r) => r.recordName === n));
+  return { lease: by('cl-lease'), idle: by('cl-idle'), at: Date.now() };
+}
+
 /** The whole item list for the version named in state.lib ({ver, parts}). */
 export async function readLibrary(cfg, lib) {
   const parts = Math.max(1, (lib && lib.parts) || 1);

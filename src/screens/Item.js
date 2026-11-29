@@ -87,7 +87,7 @@ function MyFile({ item, f, locked, onPress }) {
 
 /** Three steps so you can see a turn-in go through: sent -> your PC hands it in -> Classroom has it. */
 function TurnInSteps({ tv }) {
-  const steps = [['Request sent', 1], ['Your PC is handing it in', 2], ['Turned in on Google Classroom', 3]];
+  const steps = [['Request sent', 1], [`${tv.PcName || 'Your PC'} is handing it in`, 2], ['Turned in on Google Classroom', 3]];
   return (
     <View style={{ gap: 10 }}>
       {steps.map(([label, n]) => {

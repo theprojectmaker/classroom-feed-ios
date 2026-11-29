@@ -63,7 +63,7 @@ const SCAN_TONE = { // a Material "container" colour pair for each state, and th
   red: { bg: T.redSoft, fg: '#410E0B', accent: T.red },
   amber: { bg: T.amberSoft, fg: '#2C1600', accent: T.amber },
 };
-const SCAN_STEPS = ['Request', 'Your PC', 'Classroom'];
+const scanSteps = (c) => ['Request', c.pcShort, 'Classroom']; // the middle step is the machine that checks: "Cloud server" or "Your PC"
 
 /** "in about 3 min" / "in a moment" for the automatic check that is coming. */
 const inLabel = (ms) => (ms < 45000 ? 'in a moment' : `in about ${Math.max(1, Math.round(ms / 60000))} min`);
@@ -85,13 +85,13 @@ export function ScanCard() {
   const pcOff = c.live && c.pcKnown && !c.pcOnline;
   const kind = v.error ? 'red' : v.busy ? 'blue' : pcOff ? 'amber' : v.fresh ? 'green' : 'blue';
   const tone = SCAN_TONE[kind];
-  const title = v.busy ? v.title : v.error ? 'The last check had a problem' : pcOff ? 'Your PC looks off' : v.fresh ? (v.found ? `Found ${v.found} new post${v.found === 1 ? '' : 's'}` : 'All caught up') : v.title;
+  const title = v.busy ? v.title : v.error ? 'The last check had a problem' : pcOff ? `${c.PcName} looks off` : v.fresh ? (v.found ? `Found ${v.found} new post${v.found === 1 ? '' : 's'}` : 'All caught up') : v.title;
   const icon = v.error ? 'alert-circle' : v.busy ? 'radar' : pcOff ? 'laptop-off' : v.fresh ? 'check-circle' : 'radar';
   const label = v.error ? 'Try again' : v.fresh ? 'Scan again' : 'Scan now';
   const next = autoScanIn(e, now);
   const autoLine = !auto ? 'Off. Tap Scan now whenever you want a check.'
     : v.busy ? 'Scanning now. The next one is set up automatically.'
-      : pcOff ? 'Waits for your PC to come back on, then checks.'
+      : pcOff ? `Waits for ${c.pcName} to come back on, then checks.`
         : `Checks by itself every few minutes while the app is open · next ${inLabel(next)}`;
   const button = (
     <Pressable onPress={() => e.scanNow()} disabled={v.busy} accessibilityRole="button" accessibilityLabel="Scan my PC for new work now"
@@ -122,14 +122,14 @@ export function ScanCard() {
       {v.busy && (
         <View style={s.stepsBox}>
           <View style={s.steps}>
-            {SCAN_STEPS.map((lab, k) => (
+            {scanSteps(c).map((lab, k) => (
               <View key={lab} style={s.stepCol}>
                 <View style={s.stepRow}>
                   <View style={[s.stepHalf, k > 0 && { backgroundColor: k <= v.step ? tone.accent : tone.fg + '33' }]} />
                   <View style={[s.stepDot, k <= v.step ? { backgroundColor: tone.accent } : { borderWidth: 2, borderColor: tone.fg + '66' }]}>
                     {k < v.step ? <MIcon n="check" s={13} c="#fff" /> : null}
                   </View>
-                  <View style={[s.stepHalf, k < SCAN_STEPS.length - 1 && { backgroundColor: k < v.step ? tone.accent : tone.fg + '33' }]} />
+                  <View style={[s.stepHalf, k < 2 && { backgroundColor: k < v.step ? tone.accent : tone.fg + '33' }]} />
                 </View>
                 <Text style={[s.stepTxt, { color: tone.fg }, k <= v.step && { fontWeight: '600' }]} numberOfLines={1}>{lab}</Text>
               </View>

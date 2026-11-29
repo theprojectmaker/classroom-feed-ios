@@ -6,7 +6,7 @@ import { AppCtx } from '../ctx';
 import { T, classTone } from '../theme';
 import { Btn, Card, MIcon, Line, SectionTitle, Text, WorkRow, agoLabel, niceCourse, useNow } from '../ui';
 import { PROBES, fmtBytes, runProbe } from '../lib';
-import { connInfo } from '../conn';
+import { connInfo, whereInfo } from '../conn';
 
 const Row = ({ ok, title, sub, right }) => (
   <View style={s.row}>
@@ -22,6 +22,7 @@ export function MoreScreen() {
   const { cfg, onAuth, signOut, openConnection, openAdd, ota, push, notify } = e;
   const now = useNow(15000);
   const c = connInfo(e, now);
+  const where = whereInfo(e, now);
   const [name, setName] = useState(cfg.name || '');
   const [password, setPassword] = useState('');
   const [invite, setInvite] = useState('');
@@ -49,6 +50,14 @@ export function MoreScreen() {
               <View style={{ flex: 1, minWidth: 0 }}><Text style={s.rowTitle}>{c.label}</Text><Text style={s.rowSub}>{c.detail}</Text><Text style={s.rowSub}>{c.pcLine}</Text></View>
               <MIcon n="chevron-right" s={24} c={T.faint} />
             </Pressable>
+          </Card>
+
+          <SectionTitle title="Where it runs" />
+          <Card style={{ padding: 16, gap: 14 }}>
+            <Row ok={where.ok} title={where.title} sub={where.sub} />
+            <Line />
+            <Row ok={where.backup.ok} title={where.backup.title} sub={where.backup.sub} />
+            <Text style={s.rowSub}>The computer in charge looks at Google Classroom for new work, hands your work in, types your Do Now answers and writes your study sheets. The Google cloud server runs all day on its own; your PC is only the backup.</Text>
           </Card>
 
           <SectionTitle title="Account" />
@@ -132,7 +141,7 @@ export function ConnectionScreen() {
             <Row ok={cfg.icloudOnly ? null : net.bot} title="Straight to your bot" sub={cfg.icloudOnly ? 'Switched off (school mode)' : net.bot ? 'Reachable — the fast route' : net.bot === false ? 'Blocked on this network (normal at school)' : 'Not checked yet'} />
             <Row ok={net.cloud} title="Through iCloud — receiving" sub={net.cloud ? 'Posts, grades and files arrive this way at school' : e.canReadCloud ? (net.cloudErr || 'Not reachable right now') : 'Not in this copy of the app yet. Update Classroom Feed in TestFlight and it is switched on, with nothing to enter.'} />
             <Row ok={e.canWriteCloud ? true : null} title="Through iCloud — sending" sub={e.canWriteCloud ? 'Turn-ins, your files and Scan can be sent from school' : 'Not in this copy of the app yet. Update Classroom Feed in TestFlight and it is switched on, with nothing to enter.'} />
-            <Row ok={c.pcKnown ? c.pcOnline : null} title="Your PC" sub={c.pcLine + (c.pcOnline && remote && remote.pc && remote.pc.busy ? ` · ${remote.pc.busy === 'scan' ? 'checking Classroom' : 'turning in'}` : '')} />
+            <Row ok={c.pcKnown ? c.pcOnline : null} title={c.PcName} sub={c.pcLine + (c.pcOnline && remote && remote.pc && remote.pc.busy ? ` · ${remote.pc.busy === 'scan' ? 'checking Classroom' : 'turning in'}` : '')} />
             {!!m && <Row ok={m.pending === 0} title="Files in iCloud" sub={m.pending === 0 ? 'Every file is copied' : `${m.pending} file${m.pending === 1 ? '' : 's'} still copying (${fmtBytes(m.bytes)})`} />}
           </Card>
 
