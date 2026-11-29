@@ -57,7 +57,7 @@ export function MoreScreen() {
             <Row ok={where.ok} title={where.title} sub={where.sub} />
             <Line />
             <Row ok={where.backup.ok} title={where.backup.title} sub={where.backup.sub} />
-            <Text style={s.rowSub}>The computer in charge looks at Google Classroom for new work, hands your work in, types your Do Now answers and writes your study sheets. The Google cloud server runs all day on its own; your PC is only the backup.</Text>
+            <Text style={s.rowSub}>The computer in charge looks at Google Classroom for new work, hands your work in, types your Do Now answers and writes your study sheets. When that is the Google cloud server, your PC does not have to be on at all.</Text>
           </Card>
 
           <SectionTitle title="Account" />
