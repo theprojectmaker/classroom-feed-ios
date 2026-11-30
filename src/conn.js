@@ -1,6 +1,6 @@
 // What the engine's raw state means in plain words: connection, the PC, a scan in progress, a turn-in on its way.
 import { agoLabel, whenLabel } from './util';
-import { REQ_WORD, STUDY_WAIT } from './study';
+import { reqWord, scopeWaitLine, studyWait } from './study';
 
 const PC_ONLINE_MS = 3 * 60 * 1000;
 /** While the app is open it asks the PC to look at Classroom by itself once the PC has not looked for this long. */
@@ -110,13 +110,14 @@ export function studyView(e, q, now = Date.now()) {
   const c = connInfo(e, now);
   const op = e.outbox.find((o) => o.id === q.op);
   const off = c.live && c.pcKnown && !c.pcOnline ? ` ${c.PcName} looks off: it starts as soon as it is back on.` : '';
-  if (now - q.at > STUDY_WAIT) return { late: true, title: 'Still working — check back soon', line: off ? off.trim() : `It can take a few minutes when ${c.pcName} is busy. Pull down to refresh.` };
-  const title = `Making your ${REQ_WORD[q.kind] || 'sheet'}…`;
+  const big = q.scope === 'class' || q.scope === 'pick'; // a whole class / picked assignments: much more to read, so the wording and the wait are longer
+  if (now - q.at > studyWait(q)) return { late: true, title: 'Still working — check back soon', line: off ? off.trim() : `It can take a while when ${c.pcName} is busy${big ? ' and the sheet is big' : ''}. Pull down to refresh.` };
+  const title = `Making your ${reqWord(q)}…`;
   if (op) { // the request has not been handed over yet, or is waiting in iCloud for the PC to take it
     if (!e.canSend) return { late: false, title, line: !e.cfg.token && !e.canWriteCloud ? 'This copy of the app can’t send requests yet. Sign in under Settings, or update Classroom Feed in TestFlight.' : 'Waiting for a connection. It goes out as soon as you are online.' };
     return { late: false, title, line: (op.cloud ? `Sent through iCloud. Waiting for ${c.pcName}.` : 'Sending the request…') + off };
   }
-  return { late: false, title, line: `${c.PcName} is writing it. About a minute.` + off };
+  return { late: false, title, line: (big ? scopeWaitLine(q) : `${c.PcName} is writing it. About a minute.`) + off };
 }
 
 /**

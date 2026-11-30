@@ -96,6 +96,13 @@ export async function readWho(cfg, ms = 12000) {
   return { lease: by('cl-lease'), idle: by('cl-idle'), at: Date.now() };
 }
 
+/** A class's banner picture (the record `banner-<class id>`: { id, ver, mime, b64 }) as { ver, uri } with a data address; null when it is not there. */
+export async function readBanner(cfg, id, ms = 25000) {
+  const [rec] = await ckLookup(cfg, ['banner-' + id], ms);
+  const j = jsonOf(rec);
+  return j && j.b64 ? { ver: String(j.ver || ''), uri: `data:${j.mime || 'image/jpeg'};base64,${j.b64}` } : null;
+}
+
 /** The whole item list for the version named in state.lib ({ver, parts}). */
 export async function readLibrary(cfg, lib) {
   const parts = Math.max(1, (lib && lib.parts) || 1);

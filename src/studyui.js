@@ -5,8 +5,25 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { AppCtx } from './ctx';
 import { T, classTone } from './theme';
 import { Btn, Chip, Dropdown, MIcon, Text, niceCourse, useNow } from './ui';
+import { comicFamily, useComicFont } from './fonts';
+import { FigureCard } from './figure';
+import { figHasGrid } from './figlayout';
 import { connInfo, studyView } from './conn';
-import { STUDY_KEEP, dirStyle, parseSheet, progOf, sheetStats, studyArrived, useProg } from './study';
+import { STUDY_KEEP, dirStyle, parseSheet, progOf, sheetFont, sheetStats, studyArrived, useProg } from './study';
+
+/* ---------- the look of a sheet ---------- */
+/**
+ * A math sheet looks like the teacher's worksheets: Comic Sans (here Comic Relief, which has the same letter widths) for the questions, the
+ * answers and the teaching, on "paper". Every other sheet keeps the app's own Google Sans. The sheet screens put the look in this context and
+ * DText / Para (so all the sheet's own text) pick it up; the app's labels and buttons stay Google Sans.
+ */
+export const LookCtx = React.createContext({ comic: false });
+/** { comic } for a sheet: comic once the font is really loaded (until then the sheet is drawn in Google Sans, never in a fallback). */
+export function useLook(sheet) {
+  const ready = useComicFont();
+  const want = sheetFont(sheet) === 'comic';
+  return useMemo(() => ({ comic: want && ready, want }), [want, ready]);
+}
 
 /** A small tap on the device for a right or wrong answer (not on the web, and silent wherever haptics are not available). */
 export function tick(kind) {
@@ -32,9 +49,56 @@ export const webDir = (d) => (Platform.OS === 'web' ? { dir: d.writingDirection 
  * Text with a direction of its own: a string that is mostly Hebrew runs right to left and is right-aligned, any other stays left to right
  * (see dirStyle). `text` is the string to judge (default: the children); `fallback` decides for text with no letters in it.
  */
-export function DText({ text, fallback = false, style, children, ...rest }) {
+export function DText({ text, fallback = false, style, children, comic, ...rest }) {
   const d = dirStyle(text !== undefined ? text : typeof children === 'string' ? children : '', fallback);
-  return <Text {...rest} {...webDir(d)} style={[style, d]}>{children}</Text>;
+  const look = useContext(LookCtx);
+  const hebrew = d.writingDirection === 'rtl'; // Comic Relief has no Hebrew letters: Hebrew text keeps the app's own font
+  const useComic = (comic !== undefined ? comic : look.comic) && !hebrew;
+  const fam = useComic ? { fontFamily: comicFamily((StyleSheet.flatten(style) || {}).fontWeight) } : null;
+  return <Text {...rest} {...webDir(d)} style={[style, d, fam]}>{children}</Text>;
+}
+
+/** The "Formulas to know" box: a quick reference of the formulas and rules the sheet uses (sheet.formulas = [{ n: name, f: formula }]). */
+export function FormulaBox({ formulas, title = 'Formulas to know', style }) {
+  if (!formulas || !formulas.length) return null;
+  return (
+    <View style={[fb.box, style]}>
+      <View style={fb.head}><MIcon n="function-variant" s={22} c={T.brandOn} /><Text style={fb.title}>{title}</Text></View>
+      {formulas.map((x, i) => (
+        <View key={i} style={[fb.row, i > 0 && fb.rowLine]}>
+          {!!x.n && <DText style={fb.name}>{x.n}</DText>}
+          {!!x.f && <DText selectable style={fb.formula}>{x.f}</DText>}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** One multiple-choice answer (or True / False): a tall pill that turns green or red once the question is answered. */
+export function Choice({ letter, text, state, rtl, onPress, disabled }) {
+  const ok = state === 'right', bad = state === 'wrong', picked = state === 'picked';
+  const back = ok ? T.greenSoft : bad ? T.redSoft : picked ? T.brandSoft : '#fff';
+  const edge = ok ? T.greenFill : bad ? T.red : picked ? T.brand : '#747775';
+  const hebrew = dirStyle(text, rtl).writingDirection === 'rtl'; // a Hebrew answer: the letter sits on the right, next to the text
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${letter}. ${text}`} accessibilityState={{ selected: ok || bad || picked, disabled }}
+      style={({ pressed }) => [ch.choice, hebrew && { flexDirection: 'row-reverse' }, { backgroundColor: back, borderColor: edge }, (ok || bad || picked) && { borderWidth: 2 }, state === 'dim' && { opacity: 0.5 }, pressed && !disabled && { backgroundColor: T.tonal }]}>
+      <View style={[ch.letter, { backgroundColor: ok ? T.greenFill : bad ? T.red : picked ? T.brand : T.tonal2 }]}>
+        {ok ? <MIcon n="check" s={18} c="#fff" /> : bad ? <MIcon n="close" s={18} c="#fff" /> : <Text style={[ch.letterTxt, picked && { color: '#fff' }]}>{letter}</Text>}
+      </View>
+      <DText selectable={false} text={text} fallback={rtl} style={[ch.choiceTxt, { flex: 1 }, ok && { color: T.green, fontWeight: '500' }, bad && { color: T.red }]}>{text}</DText>
+    </Pressable>
+  );
+}
+
+/**
+ * A question's figure (or its answer figure) at a sensible size: `width` is the room there is. On a math sheet it sits on graph paper.
+ * Nothing is drawn when there is no figure, so every call site can just pass q.fig.
+ */
+export function QFig({ fig, width, comic, style, max = 400 }) {
+  if (!fig) return null;
+  const w = Math.max(120, Math.min(Math.round(width), max));
+  return <FigureCard fig={fig} width={w} font={comic ? 'comic' : ''} paper={!!comic && !figHasGrid(fig)} style={style} />; // a graph draws its own grid: no paper behind that
 }
 
 const BULLET = /^[•●▪]\s*(.*)$/;
@@ -214,4 +278,19 @@ const d = StyleSheet.create({
   stripRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: T.tonal },
   stripRowTitle: { fontSize: 14, fontWeight: '500', color: T.ink, lineHeight: 20 },
   stripRowSub: { fontSize: 12, color: T.sub, marginTop: 1 },
+});
+const ch = StyleSheet.create({
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1 },
+  letter: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  letterTxt: { fontSize: 14, fontWeight: '500', color: T.sub },
+  choiceTxt: { fontSize: 17, lineHeight: 24, color: T.ink },
+});
+const fb = StyleSheet.create({
+  box: { backgroundColor: T.brandSoft, borderRadius: 20, padding: 18, marginTop: 16 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
+  title: { fontSize: 18, color: T.brandOn },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 2, paddingVertical: 9 },
+  rowLine: { borderTopWidth: 1, borderTopColor: '#FFFFFF99' },
+  name: { fontSize: 15, fontWeight: '700', color: T.brandOn, minWidth: 110 },
+  formula: { flex: 1, minWidth: 180, fontSize: 18, lineHeight: 26, color: T.ink },
 });

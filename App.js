@@ -4,17 +4,20 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Updates from 'expo-updates';
 import { AppCtx } from './src/ctx';
-import { BAR_BREAK, RAIL, SIDEBAR, T, WIDE, setClassMeta } from './src/theme';
+import { T, setClassMeta } from './src/theme';
 import { useEngine } from './src/engine';
 import { useAppFonts } from './src/fonts';
-import { load, save } from './src/lib';
-import { AppBar, Avatar, IconBtn, MoreMenu, Text, isOpen, niceCourse, workState } from './src/ui';
+import { Text, MoreMenu, isOpen, niceCourse, workState } from './src/ui';
+import { Bar, BarBtn, BarTitle } from './src/bars';
 import { classLine } from './src/classes';
-import { ModalDrawer, Sidebar, useModalDrawer } from './src/nav';
-import { ClassesScreen, ConnChip } from './src/screens/Home';
+import { ModalDrawer, useModalDrawer } from './src/nav';
+import { ClassesScreen } from './src/screens/Home';
+import { ConnChip } from './src/scancard';
 import { ClassScreen } from './src/screens/Class';
+import { NotificationsScreen } from './src/screens/Notifications';
 import { CalendarScreen, FindScreen, TodoScreen } from './src/screens/Lists';
 import { SheetScreen, StudyScreen } from './src/screens/Study';
+import { StudyBuilder } from './src/screens/StudyBuilder';
 import { AttachPicker, ItemScreen, Preview } from './src/screens/Item';
 import { ConnectionScreen, MoreScreen, Notice, UpdateStrip, WhatsNew } from './src/screens/More';
 import { AddModal } from './src/extra';
@@ -49,25 +52,20 @@ function useOta() {
   return useMemo(() => ({ ...st, check: () => check(true), apply: () => Updates.reloadAsync().catch(() => {}) }), [st, check]);
 }
 
+const TAB_TITLE = { todo: 'To-do', calendar: 'Calendar', study: 'Study', more: 'Settings' };
+
 function Main() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const wide = width >= WIDE;
   const [tab, setTab] = useState('classes');
   const [stack, setStack] = useState([]);
   const [todoSeg, setTodoSeg] = useState('todo');
   const [preview, setPreview] = useState(null);
   const [adding, setAdding] = useState(false);
   const [incoming, setIncoming] = useState(null);
-  const [sideOpen, setSideOpen] = useState(true);         // big screen: the sidebar is open (300 wide) or shrunk to a rail of icons (76); remembered
-  const [enrolledOpen, setEnrolledOpen] = useState(true); // the "Enrolled" list in the sidebar is unfolded; remembered
-  const restored = useRef(false);
-  useEffect(() => { Promise.all([load('sideOpen', true), load('enrolledOpen', true)]).then(([a, b]) => { setSideOpen(a !== false); setEnrolledOpen(b !== false); restored.current = true; }); }, []);
-  useEffect(() => { if (restored.current) { save('sideOpen', sideOpen); save('enrolledOpen', enrolledOpen); } }, [sideOpen, enrolledOpen]);
-  const popW = Math.min(304, width - 56);
-  const dr = useModalDrawer(popW, !wide);              // below 1040 px the menu is a pop-over: slides over a dimmed page, drag it shut, swipe in from the left edge
+  const popW = Math.min(310, width - 56);
+  const dr = useModalDrawer(popW, true);               // the menu is a pop-over at every size: slides over a dimmed page, drag it shut, swipe in from the left edge
   const drRef = useRef(dr); drRef.current = dr;
-  useEffect(() => { if (wide) drRef.current.close(); }, [wide]); // turned to landscape with the pop-over open: it gives way to the sidebar
   const [menu, setMenu] = useState(null);                // a row's three-dot menu
 
   const openItem = useCallback((id) => setStack((x) => [...x.filter((p) => !(p.t === 'item' && p.id === id)), { t: 'item', id }]), []);
@@ -79,15 +77,17 @@ function Main() {
   const pop = useCallback(() => setStack((x) => x.slice(0, -1)), []);
 
   const ctx = useMemo(() => ({
-    ...engine, ota, wide, sideW: wide ? (sideOpen ? SIDEBAR : RAIL) : 0, tab, todoSeg, setTodoSeg, goTab, pop, openItem, openSheet,
+    ...engine, ota, wide: false, sideW: 0, tab, todoSeg, setTodoSeg, goTab, pop, openItem, openSheet,
     openClass: (name, tab) => { drRef.current.close(); setStack([{ t: 'class', name, tab }]); }, // like a link in Classroom: the class page replaces whatever was open
     openConnection: () => setStack((x) => (x.some((p) => p.t === 'conn') ? x : [...x, { t: 'conn' }])),
     openFind: () => { drRef.current.close(); setStack([{ t: 'find' }]); },
     openPreview: (file, list) => setPreview({ file, list: list && list.length ? list : [file] }),
     openAdd: () => setAdding(true),
-    openDrawer: () => (wide ? setSideOpen((o) => !o) : drRef.current.open()),
+    openDrawer: () => drRef.current.open(),
     openMenu: (items) => setMenu(items),
-  }), [engine, ota, wide, sideOpen, tab, todoSeg, goTab, pop, openItem, openSheet]);
+    // "Make a review sheet": pick a class, then the whole class or some assignments (a page of its own, under the Study entry of the menu)
+    openBuilder: (init) => { drRef.current.close(); setStack([{ t: 'builder', course: (init && init.course) || '', items: (init && init.items) || [], n: Date.now() }]); },
+  }), [engine, ota, tab, todoSeg, goTab, pop, openItem, openSheet]);
 
   // A file shared into the app from another app (your notes app, Files…): ask which assignment it is for.
   // (A Homework zip from the older Messages route still opens too, quietly.)
@@ -108,60 +108,50 @@ function Main() {
 
   const top = stack[stack.length - 1];
   const missing = useMemo(() => engine.items.filter((i) => isOpen(i) && workState(i) === 'late').length, [engine.items]);
-  setClassMeta(engine.remote && engine.remote.classes); // Classroom's own class order, sections and badge colours — set before anything below draws
+  setClassMeta(engine.remote && engine.remote.classes); // Classroom's own class order, sections, badge colours and banner pictures — set before anything below draws
   if (!engine.ready) return <View style={{ flex: 1, backgroundColor: T.bg }} />;
 
   const screen = top && top.t === 'class' ? <ClassScreen key={top.name + (top.tab || '')} name={top.name} tab={top.tab} />
     : top && top.t === 'item' ? <ItemScreen key={top.id} id={top.id} />
       : top && top.t === 'sheet' ? <SheetScreen key={top.id} id={top.id} />
+        : top && top.t === 'builder' ? <StudyBuilder key={top.n} course={top.course} items={top.items} onClose={() => goTab('study')} />
         : top && top.t === 'conn' ? <ConnectionScreen />
           : top && top.t === 'find' ? <FindScreen />
-            : tab === 'todo' ? <TodoScreen /> : tab === 'calendar' ? <CalendarScreen /> : tab === 'study' ? <StudyScreen /> : tab === 'more' ? <MoreScreen /> : <ClassesScreen />;
+            : tab === 'todo' ? <TodoScreen /> : tab === 'calendar' ? <CalendarScreen /> : tab === 'study' ? <StudyScreen /> : tab === 'more' ? <MoreScreen />
+              : tab === 'notifs' ? <NotificationsScreen /> : <ClassesScreen />;
 
-  // The class you are in (a class page, or an assignment of it) stays marked in the menu and gives the top bar its crumb.
-  // A study sheet keeps "Study" marked instead.
+  // The class you are in (a class page, or an assignment of it) stays marked in the menu. A study sheet keeps "Study" marked instead.
   const curClass = top && top.t === 'class' ? top.name : top && top.t === 'item' ? ((engine.items.find((i) => i.id === top.id) || {}).course || 'Other') : '';
-  const active = top ? (curClass ? 'class:' + curClass : top.t === 'find' ? 'find' : top.t === 'sheet' ? 'study' : '') : tab;
-  const menuProps = { active, missing, enrolledOpen, onToggleEnrolled: () => setEnrolledOpen((o) => !o), onGo: goTab, onClass: (n) => ctx.openClass(n), onFind: () => ctx.openFind() };
+  const active = top ? (curClass ? 'class:' + curClass : top.t === 'find' ? 'find' : top.t === 'sheet' || top.t === 'builder' ? 'study' : '') : tab;
+  const menuProps = { active, missing, onGo: goTab, onClass: (n) => ctx.openClass(n), onFind: () => ctx.openFind() };
 
-  // One top bar for the whole app, above the sidebar and the page — as in Classroom. Big/medium screens: ☰, the logo and a
-  // "Classroom › class" breadcrumb; phones: a back arrow with the class name and its section.
-  const goHome = () => goTab('classes');
-  const phone = width < BAR_BREAK;
-  const rightSide = (
-    <View style={s.barRight}>
-      <ConnChip compact={!wide} />
-      {(!phone || (!top && tab === 'classes')) && <IconBtn mi="plus" onPress={ctx.openAdd} color={T.sub} />}
-      {!phone && <Pressable onPress={() => goTab('more')} hitSlop={6} accessibilityRole="button" accessibilityLabel="Settings"><Avatar name={engine.cfg.name || 'S'} size={32} /></Pressable>}
-    </View>
-  );
-  const line = curClass ? classLine(engine.remote, engine.items, curClass) : '';
-  let bar;
-  if (curClass) {
-    bar = width >= BAR_BREAK
-      ? { brand: true, onMenu: ctx.openDrawer, onBrand: goHome, crumb: niceCourse(curClass), crumbSub: line, onCrumb: top.t === 'item' ? () => ctx.openClass(curClass) : undefined, right: rightSide }
-      : { onBack: pop, title: niceCourse(curClass), subtitle: line };
-  } else if (top && (top.t === 'find' || top.t === 'conn')) {
-    const name = top.t === 'find' ? 'Search' : 'Connection';
-    bar = width >= BAR_BREAK ? { brand: true, onMenu: ctx.openDrawer, onBrand: goHome, crumb: name, right: rightSide } : { onBack: pop, title: name };
-  } else if (top && top.t === 'sheet') {
-    const sh = engine.study.find((i) => i.id === top.id);
-    bar = width >= BAR_BREAK
-      ? { brand: true, onMenu: ctx.openDrawer, onBrand: goHome, crumb: 'Study', crumbSub: sh ? niceCourse(sh.course) : '', onCrumb: () => goTab('study'), right: rightSide }
-      : { onBack: pop, title: sh ? sh.title : 'Study sheet', subtitle: sh ? niceCourse(sh.course) : '' };
-  } else bar = { brand: true, compactBrand: phone, onMenu: ctx.openDrawer, onBrand: tab === 'classes' ? undefined : goHome, crumb: tab === 'todo' ? 'To-do' : tab === 'calendar' ? 'Calendar' : tab === 'study' ? 'Study' : tab === 'more' ? 'Settings' : '', right: rightSide };
+  // Home, a class page and Notifications draw their own bar (they look different from page to page, as in the app); every other page gets
+  // one from here: ☰ and a title on the main pages, a back arrow on the pages you opened from somewhere.
+  const ownsBar = top ? top.t === 'class' : tab === 'classes' || tab === 'notifs';
+  let bar = null;
+  if (!ownsBar) {
+    const chip = <ConnChip compact quiet />;
+    if (top) {
+      let title = 'Classroom', sub = '';
+      if (top.t === 'item') { title = niceCourse(curClass); sub = classLine(engine.remote, engine.items, curClass); }
+      else if (top.t === 'find') title = 'Search';
+      else if (top.t === 'conn') title = 'Connection';
+      else if (top.t === 'sheet') { const sh = engine.study.find((i) => i.id === top.id); title = sh ? sh.title : 'Study sheet'; sub = sh ? niceCourse(sh.course) : ''; }
+      else if (top.t === 'builder') title = 'Make a review sheet';
+      bar = <Bar left={<BarBtn mi="arrow-left" label="Back" onPress={pop} />} right={chip}><BarTitle sub={sub} size={17}>{title}</BarTitle></Bar>;
+    } else bar = <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={ctx.openDrawer} />} right={chip}><BarTitle>{TAB_TITLE[tab] || ''}</BarTitle></Bar>;
+  }
 
   return (
     <AppCtx.Provider value={ctx}>
       <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }}>
         <UpdateStrip />
-        <AppBar {...bar} />
-        <View style={s.body} {...(wide ? null : dr.edgeHandlers)}>
-          {wide && <Sidebar open={sideOpen} onExpand={() => setSideOpen(true)} {...menuProps} />}
-          <View style={[s.content, wide && s.contentWide]}>{screen}</View>
+        {bar}
+        <View style={s.body} {...dr.edgeHandlers}>
+          <View style={s.content}>{screen}</View>
         </View>
         <Notice text={engine.notice} bottom={26 + insets.bottom} />
-        {!wide && <ModalDrawer drawer={dr} width={popW} {...menuProps} />}
+        <ModalDrawer drawer={dr} width={popW} {...menuProps} />
         {engine.fresh.length > 0 && (
           <WhatsNew fresh={engine.fresh} onClose={() => engine.setFresh([])}
             onOpen={(it) => { engine.setFresh([]); setTab('classes'); setStack([{ t: 'class', name: it.course || 'Other' }, { t: 'item', id: it.id }]); }} />
@@ -206,10 +196,8 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  body: { flex: 1, flexDirection: 'row' },
+  body: { flex: 1 },
   content: { flex: 1, minWidth: 0 },
-  contentWide: { borderTopLeftRadius: 28, overflow: 'hidden' }, // beside the sidebar the page has a rounded corner, as in Classroom
-  barRight: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
   crash: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30, backgroundColor: T.bg },
   crashTitle: { fontSize: 20, color: T.ink, textAlign: 'center' },
   crashTxt: { fontSize: 13, color: T.sub, textAlign: 'center', marginTop: 10 },

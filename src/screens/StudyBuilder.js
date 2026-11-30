@@ -1,0 +1,456 @@
+// Make a review sheet: pick a class, then the WHOLE class or just the assignments you want, choose the kind of sheet, and ask for it.
+// One scrolling page, top to bottom: 1 Which class? · 2 What do you want to study? · (3 Pick the assignments) · 4 Sheet options · a bar at the
+// bottom that is always there ("5 selected — Make review sheet"). After asking, the page says what happens next and takes you to Study.
+// It is a page (the shell draws the app bar); StudyBuilderModal wraps it in a full-screen pop-up for places where the shell cannot show a page.
+import React, { memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppCtx } from '../ctx';
+import { T, classTone } from '../theme';
+import { Btn, Chip, Empty, IconBtn, MIcon, Text, niceCourse, useLayoutWidth, useNow } from '../ui';
+import { Banner } from '../banner';
+import { teacherName, useClassList } from '../classes';
+import { connInfo } from '../conn';
+import { isWork, monthKey, monthLabel, postedLabel, shortDue, workState } from '../util';
+import { studyEta } from '../study';
+
+const BIG = { height: 48, borderRadius: 24 };
+const posted = (i) => i.posted_at || i.created_at || 0;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const MATH = /geometry|algebra|calculus|trigonometry|\bmath/i;
+// Posts about how the class runs, not what it teaches: left out of the list (and of "whole class") unless you ask to see them.
+const LOGISTICS = /^(lateness|late work|syllabus|course (outline|overview|expectations)|binder check|supply list|supplies\b|class (rules|expectations|policies|procedures)|welcome\b|attendance|permission slip|field trip|sign[- ]?up|parent\b|contact\b|office hours|extra help|survey\b|zoom\b|google meet)/i;
+const isLogistics = (i) => LOGISTICS.test(String(i.title || '').trim());
+const KIND_CHOICES = [
+  { k: 'custom', mi: 'help-circle-outline', title: 'Review questions', sub: 'Questions to test yourself. After each one you see the answer and why.' },
+  { k: 'reteach', mi: 'lightbulb-on-outline', title: 'Teach me, then quiz me', sub: 'Explains the ideas first, then questions to check you got them.' },
+  { k: 'teacher', mi: 'calculator-variant-outline', title: 'Practice problems', sub: 'Worked problems from easy to hard, with hints. Best for math.', math: true },
+];
+const COUNTS = [10, 20, 30, 50];
+const kindTitle = (k) => (KIND_CHOICES.find((x) => x.k === k) || KIND_CHOICES[0]).title;
+
+/** A round tick box: 'on', 'off' or 'some' (some of a group). */
+function Check({ state, size = 24 }) {
+  const lit = state === 'on' || state === 'some';
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: lit ? 0 : 2, borderColor: '#747775', backgroundColor: lit ? T.brand : '#fff', alignItems: 'center', justifyContent: 'center' }}>
+      {state === 'on' ? <MIcon n="check" s={size - 6} c="#fff" /> : state === 'some' ? <MIcon n="minus" s={size - 6} c="#fff" /> : null}
+    </View>
+  );
+}
+
+/** A numbered step heading. */
+function Step({ n, title, right, sub }) {
+  return (
+    <View style={s.stepHead}>
+      <View style={s.stepN}><Text style={s.stepNTxt}>{n}</Text></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.stepTitle}>{title}</Text>
+        {!!sub && <Text style={s.stepSub}>{sub}</Text>}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+/** One assignment / material in the picking list. */
+const PickRow = memo(function PickRow({ item, on, onToggle, tone }) {
+  const w = isWork(item), st = w ? workState(item) : '';
+  const mark = st === 'late' ? { t: 'Missing', c: T.red } : st === 'graded' ? { t: item.grade || 'Graded', c: T.green } : st === 'turnedin' ? { t: 'Turned in', c: T.green } : null;
+  const sub = [item.kind === 'material' ? 'Material' : 'Assignment', w && item.dueAt && st !== 'graded' ? 'Due ' + shortDue(item) : postedLabel(item)].filter(Boolean).join(' · ');
+  return (
+    <Pressable onPress={() => onToggle(item.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${item.title}. ${sub}`}
+      style={({ pressed, hovered }) => [s.row, on && s.rowOn, (pressed || hovered) && !on && { backgroundColor: T.tonal }]}>
+      <Check state={on ? 'on' : 'off'} />
+      <View style={[s.rowIcon, { backgroundColor: tone.bg }]}><MIcon n={item.kind === 'material' ? 'book-outline' : 'clipboard-text-outline'} s={20} c={tone.fg} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.rowTitle} numberOfLines={2}>{item.title}</Text>
+        <Text style={s.rowSub} numberOfLines={1}>{sub}</Text>
+      </View>
+      {mark && <Text style={[s.rowMark, { color: mark.c }]} numberOfLines={1}>{mark.t}</Text>}
+    </Pressable>
+  );
+});
+
+export function StudyBuilder({ course: startCourse, items: startItems, onClose }) {
+  const e = useContext(AppCtx);
+  const insets = useSafeAreaInsets();
+  const now = useNow(30000);
+  const conn = connInfo(e, now);
+  const [cw, onPageLayout] = useLayoutWidth(600);
+  const scroller = useRef(null);
+  const classes = useClassList(e.items);
+
+  // opening with posts already chosen (from a post's page, say) starts on "Pick assignments" with those ticked
+  const first = useMemo(() => {
+    const ids = Array.isArray(startItems) ? startItems.filter(Boolean) : [];
+    const it = ids.length ? e.items.find((x) => x.id === ids[0]) : null;
+    return { course: startCourse ? niceCourse(startCourse) : it ? niceCourse(it.course || '') : '', ids };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [course, setCourse] = useState(first.course);
+  const [classOpen, setClassOpen] = useState(!first.course);
+  const [scope, setScope] = useState(first.ids.length ? 'pick' : '');
+  const [picked, setPicked] = useState(() => Object.fromEntries(first.ids.map((id) => [id, true])));
+  const [query, setQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState('all');
+  const [showAll, setShowAll] = useState(false); // also list the posts about how the class runs
+  const [fold, setFold] = useState({});
+  const [kind, setKind] = useState('custom');
+  const [n, setN] = useState(20);
+  const [note, setNote] = useState('');
+  const [optsOpen, setOptsOpen] = useState(false);
+  const [result, setResult] = useState(null); // after asking: { r, ... }
+  const two = cw >= 620;
+
+  // everything a class has that a sheet could be made from: assignments and materials, newest first
+  const poolAll = useMemo(() => e.items.filter((i) => niceCourse(i.course || 'Other') === course && i.kind !== 'announcement' && i.kind !== 'email' && i.kind !== 'study' && !i.mine).sort((a, b) => posted(b) - posted(a)), [e.items, course]);
+  const hidden = useMemo(() => poolAll.filter(isLogistics), [poolAll]);
+  const pool = useMemo(() => (showAll ? poolAll : poolAll.filter((i) => !isLogistics(i))), [poolAll, showAll]);
+  const counts = useMemo(() => {
+    const m = new Map();
+    for (const i of e.items) { if (i.kind === 'announcement' || i.kind === 'email' || i.kind === 'study' || i.mine || isLogistics(i)) continue; const k = niceCourse(i.course || 'Other'); m.set(k, (m.get(k) || 0) + 1); }
+    return m;
+  }, [e.items]);
+  const shownClasses = useMemo(() => classes.filter((c) => (counts.get(c.name) || 0) > 0), [classes, counts]);
+  const math = MATH.test(course);
+  const tone = classTone(course || 'x');
+
+  // the list: filtered by the search words and the kind, grouped under Classroom's topics (months when no topics have been read yet)
+  const visible = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return pool.filter((i) => (kindFilter === 'all' || (kindFilter === 'material' ? i.kind === 'material' : i.kind !== 'material'))
+      && words.every((w) => `${i.title} ${i.topic || ''}`.toLowerCase().includes(w)));
+  }, [pool, query, kindFilter]);
+  const groups = useMemo(() => {
+    if (visible.some((i) => (i.io ?? -1) >= 0)) {
+      const m = new Map();
+      for (const i of visible) {
+        const placed = (i.io ?? -1) >= 0, key = placed ? `t${i.to}` : 'new';
+        let g = m.get(key);
+        if (!g) { g = { k: key, label: placed ? (i.topic || 'No topic') : 'Just posted', ord: placed ? i.to : -1, list: [] }; m.set(key, g); }
+        g.list.push(i);
+      }
+      return [...m.values()].sort((a, b) => a.ord - b.ord); // each list is already newest first
+    }
+    const out = [];
+    for (const i of visible) {
+      const k = monthKey(i);
+      let g = out[out.length - 1];
+      if (!g || g.k !== k) { g = { k, label: monthLabel(i), list: [] }; out.push(g); }
+      g.list.push(i);
+    }
+    return out;
+  }, [visible]);
+
+  const poolIds = useMemo(() => new Set(pool.map((i) => i.id)), [pool]);
+  const pickedIds = useMemo(() => Object.keys(picked).filter((id) => picked[id] && poolIds.has(id)), [picked, poolIds]);
+  const nPicked = pickedIds.length;
+  const toggle = useCallback((id) => setPicked((p) => ({ ...p, [id]: !p[id] })), []);
+  const setMany = (ids, on) => setPicked((p) => { const q = { ...p }; for (const id of ids) q[id] = on; return q; });
+  const groupState = (g) => { const k = g.list.filter((i) => picked[i.id]).length; return k === 0 ? 'off' : k === g.list.length ? 'on' : 'some'; };
+  const toggleGroup = (g) => setMany(g.list.map((i) => i.id), groupState(g) !== 'on');
+
+  const chooseClass = (name) => {
+    if (name !== course) { setPicked({}); setQuery(''); setKindFilter('all'); setFold({}); setShowAll(false); setKind('custom'); setN(20); }
+    setCourse(name); setClassOpen(false);
+  };
+  const chooseKind = (k) => { setKind(k); setN(k === 'teacher' ? 10 : 20); };
+  const canMake = !!course && (scope === 'class' ? pool.length > 0 : scope === 'pick' && nPicked > 0);
+  const studyCount = scope === 'class' ? pool.length : nPicked;
+
+  const make = () => {
+    if (!canMake) return;
+    const r = e.requestStudy({ course, kind, n, note, scope, items: scope === 'pick' ? pickedIds.slice(0, 40) : [] });
+    setResult({ r, scope, count: studyCount, course, kind, n });
+    setTimeout(() => scroller.current && scroller.current.scrollTo({ y: 0, animated: true }), 60);
+  };
+  const reset = () => { setResult(null); setPicked({}); setScope(''); };
+  const toStudy = () => { if (onClose) onClose(); e.goTab('study'); };
+
+  /* ---------- after asking ---------- */
+  if (result) {
+    const ok = result.r === 'queued', dup = result.r === 'duplicate';
+    const machine = conn.pcName;
+    const steps = [
+      result.scope === 'class' ? `${cap(machine)} reads everything ${niceCourse(result.course)} has posted (${plural(result.count, 'post')}).` : `${cap(machine)} reads the ${plural(result.count, 'assignment')} you picked.`,
+      'It writes the teaching, the questions and the answers, then double-checks every one.',
+      `The sheet shows up in Study in ${studyEta(result.scope, result.count)}, with a notification.`,
+    ];
+    return (
+      <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
+        <ScrollView ref={scroller} contentContainerStyle={s.page}>
+          <View style={s.wrap}>
+            <View style={s.doneCard}>
+              <View style={[s.doneIcon, { backgroundColor: ok ? T.greenSoft : dup ? T.brandSoft : T.redSoft }]}>
+                <MIcon n={ok ? 'check' : dup ? 'timer-sand' : 'alert-circle-outline'} s={36} c={ok ? T.green : dup ? T.brandOn : T.red} />
+              </View>
+              <Text style={s.doneTitle}>{ok ? 'Your review sheet is on its way' : dup ? 'That sheet is already being made' : 'Choose a class and what to study first'}</Text>
+              <Text style={s.doneSub}>{kindTitle(result.kind)} · {plural(result.n, 'question')} · {result.scope === 'class' ? 'whole class' : plural(result.count, 'assignment')}</Text>
+              {(ok || dup) && (
+                <View style={s.steps}>
+                  {steps.map((t, i) => (
+                    <View key={i} style={s.stepLine}><View style={s.stepDot}><Text style={s.stepDotTxt}>{i + 1}</Text></View><Text style={s.stepLineTxt}>{t}</Text></View>
+                  ))}
+                </View>
+              )}
+              {ok && !e.canSend && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>It goes out as soon as you are connected.</Text>}
+              {ok && e.canSend && conn.pcKnown && !conn.pcOnline && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>{cap(machine)} looks off: it starts as soon as it is back on.</Text>}
+              <View style={s.doneBtns}>
+                <Btn mi="book-open-page-variant-outline" label="Go to Study" onPress={toStudy} style={BIG} />
+                <Btn kind="outline" mi="plus" label="Make another" onPress={reset} style={BIG} />
+              </View>
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  /* ---------- the page ---------- */
+  // A class is its own banner (the teacher's picture, as on Home) with how many posts it has, and a ring + "Change" once it is chosen.
+  const classCard = (c, selected, grid) => {
+    const k = counts.get(c.name) || 0;
+    return (
+      <Pressable key={c.name} onPress={() => (selected ? setClassOpen(true) : chooseClass(c.name))} accessibilityRole="button" accessibilityState={{ selected: !!selected }}
+        accessibilityLabel={`${c.name}, ${plural(k, 'post')}${selected ? ', chosen. Tap to change class' : ''}`}
+        style={({ pressed }) => [grid && two && { width: '49%' }, pressed && { opacity: 0.88 }]}>
+        <Banner name={c.name} teacher={teacherName(e.remote, e.items, c.name)} height={two ? 100 : 120} radius={14}>
+          <View style={s.clsChips} pointerEvents="none">
+            <View style={s.clsChip}><Text style={s.clsChipTxt}>{plural(k, 'post')}</Text></View>
+            {selected && <View style={[s.clsChip, { backgroundColor: '#fff' }]}><Text style={[s.clsChipTxt, { color: T.brandOn }]}>Change</Text></View>}
+          </View>
+          {selected && <View pointerEvents="none" style={s.clsRing} />}
+        </Banner>
+      </Pressable>
+    );
+  };
+
+  const optionsBody = (
+    <View style={s.opts}>
+      <Text style={s.lbl}>What kind of sheet?</Text>
+      <View style={{ gap: 8 }}>
+        {KIND_CHOICES.filter((x) => !x.math || math).map((x) => {
+          const on = kind === x.k;
+          return (
+            <Pressable key={x.k} onPress={() => chooseKind(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={({ pressed }) => [s.type, on && s.typeOn, pressed && { opacity: 0.85 }]}>
+              <MIcon n={x.mi} s={24} c={on ? T.brandOn : T.sub} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[s.typeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
+                <Text style={s.typeSub}>{x.sub}</Text>
+              </View>
+              <MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} />
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={s.lbl}>How many questions?</Text>
+      <View style={s.wrapRow}>{COUNTS.map((k) => <Chip key={k} label={String(k)} on={n === k} onPress={() => setN(k)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />)}</View>
+      <Text style={s.lbl}>Anything to focus on? (optional)</Text>
+      <TextInput value={note} onChangeText={setNote} multiline maxLength={400} placeholder={math ? 'e.g. more word problems, or just the angle rules' : 'e.g. focus on osmosis'} placeholderTextColor={T.faint} style={s.field} />
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView ref={scroller} contentContainerStyle={[s.page, canMake && { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+          <View style={s.wrap}>
+            <Text style={s.h1}>Make a review sheet</Text>
+            <Text style={s.lead}>Choose what to study. {cap(conn.pcName)} turns it into teaching, questions with answers, and a printable PDF.</Text>
+
+            {/* 1 */}
+            <Step n="1" title="Which class?" />
+            {classOpen || !course ? (
+              shownClasses.length === 0
+                ? <Empty icon="school-outline" title="No classes with work yet" text="Classes show up here once they have assignments or materials. Pull down on Home to refresh." />
+                : <View style={[s.clsGrid, two && { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }]}>{shownClasses.map((c) => classCard(c, c.name === course, true))}</View>
+            ) : classCard({ name: course }, true)}
+
+            {/* 2 */}
+            {!!course && !classOpen && (<>
+              <Step n="2" title="What do you want to study?" />
+              <View style={[s.scopes, two && { flexDirection: 'row' }]}>
+                {[
+                  { k: 'class', mi: 'school-outline', title: 'Whole class', sub: `Everything ${niceCourse(course)} has posted: ${plural(pool.length, 'assignment')} and materials. Best before a midterm or a final.` },
+                  { k: 'pick', mi: 'checkbox-multiple-marked-outline', title: 'Pick assignments', sub: 'Choose the ones your test or quiz is on.' },
+                ].map((x) => {
+                  const on = scope === x.k;
+                  return (
+                    <Pressable key={x.k} onPress={() => setScope(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }}
+                      style={({ pressed }) => [s.scope, two && { flex: 1 }, on && { backgroundColor: T.brandSoft, borderColor: T.brand, borderWidth: 2 }, pressed && { opacity: 0.85 }]}>
+                      <View style={[s.scopeIcon, on && { backgroundColor: '#fff' }]}><MIcon n={x.mi} s={26} c={on ? T.brand : T.sub} /></View>
+                      <Text style={[s.scopeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
+                      <Text style={s.scopeSub}>{x.sub}</Text>
+                      <View style={s.scopeRadio}><MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} /></View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>)}
+
+            {/* 3 */}
+            {!!course && !classOpen && scope === 'pick' && (<>
+              <Step n="3" title="Pick the assignments" sub={nPicked ? `${nPicked} of ${pool.length} selected` : 'Tap the ones to study from'}
+                right={nPicked > 0 ? <Btn small kind="ghost" label="Clear" onPress={() => setPicked({})} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
+              <View style={s.search}>
+                <MIcon n="magnify" s={22} c={T.sub} />
+                <TextInput value={query} onChangeText={setQuery} placeholder="Search assignments" placeholderTextColor={T.faint} style={s.searchInput} autoCorrect={false} returnKeyType="search" />
+                {!!query && <IconBtn mi="close" size={20} onPress={() => setQuery('')} style={{ width: 36, height: 36, marginRight: -6 }} />}
+              </View>
+              <View style={s.filters}>
+                {[['all', 'All'], ['assignment', 'Assignments'], ['material', 'Materials']].map(([k, l]) => <Chip key={k} label={l} on={kindFilter === k} onPress={() => setKindFilter(k)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />)}
+                <View style={{ flex: 1 }} />
+                <Btn small kind="ghost" label={visible.length && visible.every((i) => picked[i.id]) ? 'Deselect all' : 'Select all'} onPress={() => setMany(visible.map((i) => i.id), !(visible.length && visible.every((i) => picked[i.id])))} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />
+              </View>
+              {nPicked > 40 && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>A sheet reads up to 40 assignments at a time: the first 40 you ticked are used.</Text>}
+              {groups.length === 0 && <Empty icon="search-outline" title={query ? 'Nothing matches that' : 'Nothing here yet'} text={query ? 'Try other words, or clear the search.' : 'This class has no assignments or materials the app knows about yet.'} />}
+              {groups.map((g) => {
+                const open = !fold[g.k], gs = groupState(g), k = g.list.filter((i) => picked[i.id]).length;
+                return (
+                  <View key={g.k} style={{ marginTop: 14 }}>
+                    <View style={s.gHead}>
+                      <Pressable onPress={() => toggleGroup(g)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: gs === 'on' }} accessibilityLabel={`Select all in ${g.label}`} style={s.gCheck}><Check state={gs} /></Pressable>
+                      <Pressable onPress={() => setFold((f) => ({ ...f, [g.k]: !f[g.k] }))} style={s.gTitleBox} accessibilityRole="button" accessibilityLabel={`${g.label}, ${open ? 'folds the list' : 'shows the list'}`}>
+                        <Text style={s.gTitle} numberOfLines={2}>{g.label}</Text>
+                        <Text style={s.gCount}>{k ? `${k} of ${g.list.length}` : g.list.length}</Text>
+                        <MIcon n={open ? 'chevron-up' : 'chevron-down'} s={24} c={T.sub} />
+                      </Pressable>
+                    </View>
+                    <View style={s.gLine} />
+                    {open && g.list.map((i) => <PickRow key={i.id} item={i} on={!!picked[i.id]} onToggle={toggle} tone={tone} />)}
+                  </View>
+                );
+              })}
+              {hidden.length > 0 && (
+                <Pressable onPress={() => setShowAll((v) => !v)} style={s.hiddenRow} hitSlop={6} accessibilityRole="button">
+                  <MIcon n={showAll ? 'eye-off-outline' : 'eye-outline'} s={20} c={T.sub} />
+                  <Text style={s.hiddenTxt}>{showAll ? `Showing ${plural(hidden.length, 'post')} about how the class runs.` : `${plural(hidden.length, 'post')} about how the class runs (syllabus, lateness…) ${hidden.length === 1 ? 'is' : 'are'} left out.`} <Text style={{ color: T.brand, fontWeight: '500' }}>{showAll ? 'Hide them' : 'Show them'}</Text></Text>
+                </Pressable>
+              )}
+            </>)}
+
+            {/* 4 */}
+            {!!course && !classOpen && !!scope && (<>
+              <Step n={scope === 'pick' ? '4' : '3'} title="Sheet options"
+                right={scope === 'pick' ? <Btn small kind="ghost" label={optsOpen ? 'Done' : 'Change'} onPress={() => setOptsOpen((o) => !o)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
+              {scope === 'pick' && !optsOpen
+                ? (
+                  <Pressable onPress={() => setOptsOpen(true)} style={s.optsSummary} accessibilityRole="button" accessibilityLabel="Change the sheet options">
+                    <MIcon n="tune-variant" s={22} c={T.sub} />
+                    <Text style={s.optsSummaryTxt}>{kindTitle(kind)} · {plural(n, 'question')}{note.trim() ? ' · focus: ' + note.trim().slice(0, 40) : ''}</Text>
+                  </Pressable>
+                ) : optionsBody}
+              {!e.canSend && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>It goes out as soon as you are connected.</Text>}
+            </>)}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {canMake && (
+        <View style={[s.bar, { paddingBottom: 12 + Math.max(0, insets.bottom - 6) }]}>
+          <View style={s.barInner}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.barTitle} numberOfLines={1}>{scope === 'class' ? 'Whole class' : `${nPicked} selected`}</Text>
+              <Text style={s.barSub} numberOfLines={1}>{scope === 'class' ? `${plural(pool.length, 'post')} · ` : ''}{kindTitle(kind)} · {plural(n, 'question')}</Text>
+            </View>
+            <Btn mi="book-open-page-variant-outline" label="Make review sheet" onPress={make} style={BIG} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** The same page in a full-screen pop-up, with its own close button (for places where the shell cannot show a page). */
+export function StudyBuilderModal({ course, items, onClose }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: '#fff', paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 12 : 0) }}>
+        <View style={s.modalBar}>
+          <IconBtn mi="close" onPress={onClose} color={T.ink} />
+          <Text style={s.modalTitle}>New review sheet</Text>
+        </View>
+        <StudyBuilder course={course} items={items} onClose={onClose} />
+      </View>
+    </Modal>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 60 },
+  wrap: { width: '100%', maxWidth: 760, alignSelf: 'center' },
+  h1: { fontSize: 30, lineHeight: 38, color: T.ink, marginTop: 6 },
+  lead: { fontSize: 15, lineHeight: 22, color: T.sub, marginTop: 4, marginBottom: 6 },
+  fine: { fontSize: 13, color: T.sub, lineHeight: 18, marginTop: 14 },
+  lbl: { fontSize: 14, fontWeight: '500', color: T.sub, marginTop: 20, marginBottom: 8 },
+  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+
+  stepHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 28, marginBottom: 12, minHeight: 36 },
+  stepN: { width: 32, height: 32, borderRadius: 16, backgroundColor: T.brand, alignItems: 'center', justifyContent: 'center' },
+  stepNTxt: { fontSize: 15, fontWeight: '500', color: '#fff' },
+  stepTitle: { fontSize: 22, lineHeight: 28, color: T.ink },
+  stepSub: { fontSize: 13, color: T.sub, marginTop: 1 },
+
+  clsGrid: { gap: 10 },
+  clsChips: { position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', gap: 6 },
+  clsChip: { paddingHorizontal: 11, height: 26, borderRadius: 13, backgroundColor: '#ffffffd9', alignItems: 'center', justifyContent: 'center' },
+  clsChipTxt: { fontSize: 12.5, fontWeight: '500', color: '#1F1F1F' },
+  clsRing: { ...StyleSheet.absoluteFillObject, borderWidth: 3, borderColor: T.brand, borderRadius: 14 },
+
+  scopes: { gap: 12 },
+  scope: { backgroundColor: T.tonal, borderRadius: 20, padding: 18, paddingRight: 48, borderWidth: 2, borderColor: 'transparent', minHeight: 132 },
+  scopeIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  scopeTitle: { fontSize: 19, lineHeight: 25, color: T.ink },
+  scopeSub: { fontSize: 14, lineHeight: 20, color: T.sub, marginTop: 3 },
+  scopeRadio: { position: 'absolute', top: 16, right: 16 },
+
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, borderRadius: 26, backgroundColor: T.tonal, paddingHorizontal: 18 },
+  searchInput: { flex: 1, fontSize: 16, color: T.ink, fontFamily: 'GoogleSans_400Regular', outlineStyle: 'none', height: 48 },
+  filters: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+
+  gHead: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
+  gCheck: { width: 48, height: 48, alignItems: 'flex-start', justifyContent: 'center', paddingLeft: 12 },
+  gTitleBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
+  gTitle: { flex: 1, fontSize: 20, lineHeight: 26, color: T.ink },
+  gCount: { fontSize: 14, fontWeight: '500', color: T.brand },
+  gLine: { height: 1, backgroundColor: T.line },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14 },
+  rowOn: { backgroundColor: T.brandSoft + '99' },
+  rowIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  rowTitle: { fontSize: 15, lineHeight: 20, fontWeight: '500', color: T.ink },
+  rowSub: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
+  rowMark: { fontSize: 12.5, fontWeight: '500', maxWidth: 90, textAlign: 'right' },
+  hiddenRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 18, padding: 12, borderRadius: 12, backgroundColor: T.tonal },
+  hiddenTxt: { flex: 1, fontSize: 13, lineHeight: 19, color: T.sub },
+
+  opts: { backgroundColor: '#fff' },
+  optsSummary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 16, backgroundColor: T.tonal },
+  optsSummaryTxt: { flex: 1, fontSize: 15, color: T.ink },
+  type: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 14, minHeight: 64, borderRadius: 14, borderWidth: 1, borderColor: T.line, backgroundColor: '#fff' },
+  typeOn: { backgroundColor: T.brandSoft, borderColor: T.brandSoft },
+  typeTitle: { fontSize: 15, fontWeight: '500', color: T.ink },
+  typeSub: { fontSize: 12.5, color: T.sub, marginTop: 1, lineHeight: 17 },
+  field: { minHeight: 76, maxHeight: 140, borderRadius: 12, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, lineHeight: 22, color: T.ink, fontFamily: 'GoogleSans_400Regular', textAlignVertical: 'top', outlineStyle: 'none' },
+
+  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: T.line, paddingTop: 12, paddingHorizontal: 16, ...Platform.select({ web: { boxShadow: '0 -2px 12px rgba(60,64,67,0.15)' }, default: { elevation: 8, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: -2 } } }) },
+  barInner: { width: '100%', maxWidth: 760, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  barTitle: { fontSize: 16, fontWeight: '500', color: T.ink },
+  barSub: { fontSize: 13, color: T.sub, marginTop: 1 },
+
+  doneCard: { alignItems: 'center', backgroundColor: T.tonal, borderRadius: 28, padding: 28, marginTop: 24, gap: 10 },
+  doneIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
+  doneTitle: { fontSize: 24, lineHeight: 31, color: T.ink, textAlign: 'center', marginTop: 6 },
+  doneSub: { fontSize: 14, color: T.sub, textAlign: 'center' },
+  steps: { alignSelf: 'stretch', gap: 12, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 18 },
+  stepLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  stepDot: { width: 26, height: 26, borderRadius: 13, backgroundColor: T.brandSoft, alignItems: 'center', justifyContent: 'center', marginTop: -1 },
+  stepDotTxt: { fontSize: 13, fontWeight: '500', color: T.brandOn },
+  stepLineTxt: { flex: 1, fontSize: 15, lineHeight: 22, color: T.ink },
+  doneBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14, justifyContent: 'center' },
+
+  modalBar: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4 },
+  modalTitle: { fontSize: 18, fontWeight: '500', color: T.ink, marginLeft: 4 },
+});

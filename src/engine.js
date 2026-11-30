@@ -16,7 +16,7 @@ import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveF
 import { cancelReminders, scheduleReminders } from './remind';
 import { isStudy, niceCourse } from './util';
 import { autoScanGap, connInfo } from './conn';
-import { STUDY_KEEP, STUDY_KINDS, STUDY_WAIT, sheetStamp, studyArrived } from './study';
+import { STUDY_KEEP, STUDY_KINDS, STUDY_SCOPES, idsKey, sheetStamp, studyArrived, studyWait } from './study';
 import { SEED } from './seed';
 
 const BOT_UPLOAD_MAX = 23 * 1024 * 1024; // the bot stores files up to 24 MB; bigger ones always travel through iCloud
@@ -573,28 +573,34 @@ export function useEngine({ onOpenItem }) {
   /* ---------- study sheets ---------- */
   /**
    * Asks the PC for a study sheet. The request goes out like every other one (outbox -> the bot, or the iCloud inbox), as
-   *   { t: 'study', course, kind: 'custom' | 'teacher' | 'reteach' | 'notes' | 'review', n: 5..50, item: <post id or ''>, note: <text or ''> }
-   * Returns 'queued', 'duplicate' (the same course + kind + post is already being made) or 'invalid'. Until the sheet arrives the Study
-   * tab shows a "Making your sheet…" card for it (`studyReq`).
+   *   { t: 'study', course, kind: 'custom' | 'teacher' | 'reteach' | 'notes' | 'review', n: 5..50, item: <post id or ''>, note: <text or ''>,
+   *     scope?: 'class' | 'pick', items?: [post ids] }
+   * `scope` 'class' = study everything the class has posted; 'pick' = study the posts in `items` (1..40 ids). Without a scope it is the
+   * older request (one post, or the latest day). Returns 'queued', 'duplicate' (the same request is already being made) or 'invalid'.
+   * Until the sheet arrives the Study tab shows a "Making your sheet…" card for it (`studyReq`).
    */
-  const requestStudy = useCallback(({ course, kind = 'custom', n = 20, item = '', note = '' } = {}) => {
+  const requestStudy = useCallback(({ course, kind = 'custom', n = 20, item = '', note = '', scope = '', items: picked = [] } = {}) => {
     const c = String(course || '').trim();
     if (!c) return 'invalid';
     const nc = niceCourse(c); // the app shows a class without its year ("P3 BIOLOGY H"); Classroom (and the PC) name it "P3 BIOLOGY H 2026-27"
     const k = STUDY_KINDS.includes(kind) ? kind : 'custom';
     const num = Math.max(5, Math.min(50, Math.round(Number(n)) || 20));
-    const it = String(item || '').trim();
+    const sc = STUDY_SCOPES.includes(scope) ? scope : '';
+    const ids = sc === 'pick' ? [...new Set((Array.isArray(picked) ? picked : []).map((x) => String(x || '').trim().slice(0, 80)).filter(Boolean))].slice(0, 40) : [];
+    if (sc === 'pick' && !ids.length) return 'invalid';
+    const it = sc ? '' : String(item || '').trim(); // a whole-class / picked request names no single post
     const txt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    const key = [nc, k, it].join('|');
+    const sig = sc === 'pick' ? idsKey(ids) : '';
+    const key = sc ? [nc, k, sc, sig].join('|') : [nc, k, it].join('|');
     const have = r.studyReq[key];
-    const queued = r.outbox.some((o) => o.t === 'study' && niceCourse(o.course) === nc && o.kind === k && (o.item || '') === it);
-    if (queued || (have && Date.now() - have.at < STUDY_WAIT && !studyArrived(have, r.study))) return 'duplicate'; // do not ask twice for what is still being made
+    const queued = r.outbox.some((o) => o.t === 'study' && niceCourse(o.course) === nc && o.kind === k && (o.item || '') === it && (o.scope || '') === sc && (o.scope !== 'pick' || idsKey(o.items) === sig));
+    if (queued || (have && Date.now() - have.at < studyWait(have) && !studyArrived(have, r.study))) return 'duplicate'; // do not ask twice for what is still being made
     // The PC finds a class by the name Classroom gives it, which is what the class list it publishes holds (r.remote.classes); the short name is the fallback.
     const named = ((r.remote && r.remote.classes) || []).find((x) => x && x.name && niceCourse(x.name) === nc);
-    const op = sendOp({ t: 'study', course: named ? String(named.name) : c, kind: k, n: num, item: it, note: txt });
+    const op = sendOp({ t: 'study', course: named ? String(named.name) : c, kind: k, n: num, item: it, note: txt, ...(sc ? { scope: sc, items: ids } : {}) });
     const base = r.study.filter((s) => niceCourse(s.course) === nc).reduce((m, s) => Math.max(m, sheetStamp(s)), 0); // the sheet that answers this is newer than all of these
-    setStudyReq((cur) => ({ ...cur, [key]: { key, course: nc, kind: k, n: num, item: it, note: txt, at: Date.now(), op, base } }));
-    hot(6 * 60 * 1000);
+    setStudyReq((cur) => ({ ...cur, [key]: { key, course: nc, kind: k, n: num, item: it, note: txt, at: Date.now(), op, base, ...(sc ? { scope: sc, ids, nItems: sc === 'pick' ? ids.length : 0 } : {}) } }));
+    hot(sc ? 12 * 60 * 1000 : 6 * 60 * 1000); // a big sheet takes longer: keep looking for it for longer
     return 'queued';
   }, [sendOp]); // eslint-disable-line react-hooks/exhaustive-deps
   /** "Dismiss" on a card that says "Still working": forget the request (it can be asked for again). */
