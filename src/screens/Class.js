@@ -4,17 +4,25 @@
 //              on the right, where it stands ("Turned in", "Missing", the grade). The bar has a topic filter and "your work" (grades).
 //  People    = the teachers by name and how many classmates there are (other students' names are not copied anywhere).
 // "Your work" is a page of its own (back arrow): the average, what is missing and everything that has been graded.
-import React, { useContext, useMemo, useState } from 'react';
+//
+// On an iPad the page uses its width instead of stretching a phone column:
+//  - the tabs move to the top (Stream · Classwork · People · Your work, with the class's colour under the one you are on) when the sidebar is permanent
+//  - Stream: a left column with the numbers (average, missing, assigned, graded), what is Upcoming and what is Missing, and the posts on the right
+//  - Classwork: a table — title, when it is due, where it stands — under the topic headings
+//  - People: teachers and classmates side by side;  Your work: the numbers across the top, Missing and Graded side by side
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCtx } from '../ctx';
 import { T, avatarColor, classTone } from '../theme';
 import { Banner, fullName } from '../banner';
-import { Bar, BarBtn, BarTitle } from '../bars';
+import { Bar, BarBtn, BarTitle, MenuBtn } from '../bars';
+import { useLayout } from '../layout';
 import { Btn, Empty, GroupHead, MIcon, Text, DONE_STATES, STATE_LABEL, gradeParts, gradeSummary, isOpen, isWork, monthKey, monthLabel, niceName, parseQuestion, postedDetail, realName, teacherOf, workState } from '../ui';
 import { classSection } from '../classes';
 import { QuillZip } from '../quillui';
 import { notifWhen } from './Notifications';
+import { dueShort } from './Home';
 
 const posted = (i) => i.posted_at || i.created_at || 0;
 const pctColor = (p) => (p >= 85 ? T.green : p >= 70 ? T.amber : T.red);
@@ -36,6 +44,7 @@ function ClsIcon({ item, size = 40 }) {
 }
 
 const TABS = [['stream', 'Stream', 'forum-outline', 'forum'], ['classwork', 'Classwork', 'clipboard-text-outline', 'clipboard-text'], ['people', 'People', 'account-multiple-outline', 'account-multiple']];
+const TOP_TABS = [['stream', 'Stream'], ['classwork', 'Classwork'], ['people', 'People'], ['work', 'Your work']];
 
 /** While you pick work to study (Classwork): the bottom bar becomes "whole class" and "make a review sheet from the N you ticked". */
 function PickBar({ n, onClass, onMake }) {
@@ -59,6 +68,23 @@ function BottomNav({ tab, onTab }) {
           <Pressable key={k} onPress={() => onTab(k)} accessibilityRole="tab" accessibilityState={{ selected: sel }} accessibilityLabel={label} style={s.navItem}>
             <View style={[s.navPill, sel && { backgroundColor: T.pill }]}><MIcon n={sel ? on : off} s={24} c={sel ? T.brandOn : T.sub} /></View>
             <Text style={[s.navLabel, sel && { fontWeight: '700', color: T.ink }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The tabs under the bar on an iPad in landscape: the class's colour under the one you are on, as on Classroom's website. */
+function TopTabs({ tab, onTab, tone }) {
+  return (
+    <View style={s.tabs} accessibilityRole="tablist">
+      {TOP_TABS.map(([k, label]) => {
+        const sel = tab === k;
+        return (
+          <Pressable key={k} onPress={() => onTab(k)} accessibilityRole="tab" accessibilityState={{ selected: sel }} style={({ hovered }) => [s.tabBtn, hovered && !sel && { backgroundColor: '#1F1F1F0A' }]}>
+            <Text style={[s.tabTxt, sel && { color: tone.fg, fontWeight: '600' }]}>{label}</Text>
+            <View style={[s.tabLine, sel && { backgroundColor: tone.solid }]} />
           </Pressable>
         );
       })}
@@ -101,8 +127,8 @@ function StreamCard({ item, who, onOpen }) {
   );
 }
 
-/** One row of Classwork. */
-function WorkLine({ item, onPress, onLongPress, selecting, checked }) {
+/** One row of Classwork. `table`: the iPad's version — title, when it is due and where it stands in their own columns. */
+function WorkLine({ item, onPress, onLongPress, selecting, checked, table }) {
   const work = isWork(item), st = workState(item);
   const done = work && DONE_STATES.includes(st);
   const sub = work ? (item.dueAt || item.due ? `Due ${dueText(item)}` : 'No due date') : `Posted ${postedShort(item)}`;
@@ -116,28 +142,72 @@ function WorkLine({ item, onPress, onLongPress, selecting, checked }) {
         : <ClsIcon item={item} size={40} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[s.wTitle, done && { color: T.sub }]} numberOfLines={2}>{item.title}</Text>
-        <Text style={s.wSub} numberOfLines={1}>{sub}</Text>
+        <Text style={s.wSub} numberOfLines={1}>{table ? `Posted ${postedShort(item)}` : sub}</Text>
       </View>
-      {!!right && <Text style={[s.wRight, { color: rc }]} numberOfLines={1}>{right}</Text>}
-      {item.turnin === 'queued' && <MIcon n="sync" s={18} c={T.brand} />}
+      {table ? (
+        <>
+          <Text style={s.tDue} numberOfLines={1}>{work ? (item.dueAt || item.due ? `Due ${dueText(item)}` : 'No due date') : ''}</Text>
+          <View style={s.tStat}>
+            {!!right && <View style={[s.pill, { backgroundColor: st === 'late' ? T.redSoft : T.greenSoft }]}><Text style={[s.pillTxt, { color: rc }]} numberOfLines={1}>{right}</Text></View>}
+            {item.turnin === 'queued' && <MIcon n="sync" s={18} c={T.brand} />}
+          </View>
+        </>
+      ) : (
+        <>
+          {!!right && <Text style={[s.wRight, { color: rc }]} numberOfLines={1}>{right}</Text>}
+          {item.turnin === 'queued' && <MIcon n="sync" s={18} c={T.brand} />}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+/** A number with a caption in a pale card (the iPad's Stream column and Your work). */
+function Tile({ label, value, color, sub, style }) {
+  return (
+    <View style={[s.tile, style]}>
+      <Text style={s.tileL} numberOfLines={1}>{label}</Text>
+      <Text style={[s.tileV, color && { color }]} numberOfLines={1}>{value}</Text>
+      {!!sub && <Text style={s.tileS} numberOfLines={2}>{sub}</Text>}
+    </View>
+  );
+}
+
+/** A compact row of work (the iPad's Upcoming / Missing lists): its icon, title and when it is due. */
+function UpRow({ item, onPress, red }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed, hovered }) => [s.upRow, (pressed || hovered) && { backgroundColor: '#1F1F1F0D' }]}>
+      <ClsIcon item={item} size={32} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.upTitle} numberOfLines={2}>{item.title}</Text>
+        {!!item.dueAt && <Text style={[s.upWhen, red && { color: T.red }]} numberOfLines={1}>{red ? 'Was due ' : 'Due '}{dueShort(item.dueAt)}</Text>}
+      </View>
     </Pressable>
   );
 }
 
 export function ClassScreen({ name, tab: startTab }) {
   const e = useContext(AppCtx);
+  const lay = useLayout();
   const { items, openItem } = e;
-  const first = startTab === 'work' || startTab === 'grades' ? 'stream' : TABS.some((t) => t[0] === startTab) ? startTab : 'stream';
-  const [tab, setTab] = useState(first);
-  const [view, setView] = useState(startTab === 'work' || startTab === 'grades' ? 'work' : 'main');
+  const wideTabs = lay.wide;     // iPad in landscape: the tabs sit at the top, "Your work" is a fourth tab
+  const roomy = lay.cw >= 820;   // room for two panes on the Stream
+  const table = lay.tablet;      // Classwork as a table
+  const first = startTab === 'work' || startTab === 'grades' ? 'work' : TABS.some((t) => t[0] === startTab) ? startTab : 'stream';
+  const [tab, setTabRaw] = useState(first);          // stream | classwork | people | work
+  const [from, setFrom] = useState('stream');        // where "Your work" was opened from (the phone's back arrow returns there)
   const [topic, setTopic] = useState('');
   const [quill, setQuill] = useState(false); // "Send to Quill" for this whole class (one zip) is being set up
   const [info, setInfo] = useState(false);
   const [sel, setSel] = useState(null); // null = not picking; { postId: true } = picking work to make a review sheet from
+  const tabRef = useRef(first);
+  const setTab = useCallback((t) => { if (t === 'work' && tabRef.current !== 'work') setFrom(tabRef.current); tabRef.current = t; setTabRaw(t); }, []);
 
   const mine = useMemo(() => items.filter((i) => (i.course || 'Other') === name).sort((a, b) => posted(b) - posted(a)), [items, name]);
   const teacher = useMemo(() => teacherOf(mine), [mine]);
   const missing = useMemo(() => mine.filter((i) => isOpen(i) && workState(i) === 'late'), [mine]);
+  const upcoming = useMemo(() => mine.filter((i) => isOpen(i) && workState(i) !== 'late' && i.dueAt).sort((a, b) => a.dueAt - b.dueAt), [mine]);
+  const assigned = useMemo(() => mine.filter((i) => isOpen(i) && workState(i) !== 'late').length, [mine]);
   const cid = useMemo(() => { const u = (mine.find((i) => i.url) || {}).url || ''; return (u.match(/\/c\/([^/]+)/) || [])[1] || ''; }, [mine]);
 
   // Classwork: posts sit under their topic, in the order the teacher arranged them; a post not sorted into a topic yet waits at the top
@@ -182,6 +252,8 @@ export function ClassScreen({ name, tab: startTab }) {
   const waiting = useMemo(() => mine.filter((i) => isWork(i) && workState(i) === 'turnedin' && !gradeParts(i.grade)).length, [mine]);
   const tone = classTone(name);
   const title = fullName(name);
+  const sub = [classSection(name), teachers[0] || teacher].filter(Boolean).join(' · ');
+  const openWeb = () => { if (cid) Linking.openURL(`https://classroom.google.com/c/${cid}`).catch(() => {}); };
 
   const pinMenu = (i) => () => e.openMenu([
     { label: 'Open', mi: 'open-in-new', onPress: () => openItem(i.id) },
@@ -191,7 +263,7 @@ export function ClassScreen({ name, tab: startTab }) {
   const classMenu = () => e.openMenu([
     ...(e.openBuilder ? [{ label: 'Make a review sheet', mi: 'book-open-page-variant-outline', onPress: () => e.openBuilder({ course: name }) }] : []),
     { label: 'Send to Quill', mi: 'notebook-edit-outline', onPress: () => setQuill(true) },
-    ...(cid ? [{ label: 'Open in Google Classroom', mi: 'open-in-new', onPress: () => Linking.openURL(`https://classroom.google.com/c/${cid}`).catch(() => {}) }] : []),
+    ...(cid ? [{ label: 'Open in Google Classroom', mi: 'open-in-new', onPress: openWeb }] : []),
     { label: 'Check Classroom now', mi: 'radar', onPress: () => e.scanNow() },
   ]);
   const topicMenu = () => e.openMenu([
@@ -199,97 +271,177 @@ export function ClassScreen({ name, tab: startTab }) {
     ...groups.filter((g) => g.label).map((g) => ({ label: g.label, mi: topic === g.k ? 'check' : 'tag-outline', onPress: () => setTopic(g.k) })),
   ]);
 
-  /* ----- Your work (grades) ----- */
-  if (view === 'work') {
+  /* ----- Your work (grades): the numbers, what is missing, everything that has been graded ----- */
+  const gradedRow = (i) => {
+    const g = gradeParts(i.grade), p = Math.round((g.got / g.of) * 100);
+    return (
+      <Pressable key={i.id} onPress={() => openItem(i.id)} style={({ pressed, hovered }) => [s.gRow, (pressed || hovered) && { backgroundColor: '#1F1F1F0D' }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.gTitle} numberOfLines={2}>{i.title}</Text>
+          <Text style={s.gSub} numberOfLines={1}>{postedDetail(i)}</Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={s.gScore}>{i.grade}</Text>
+          <Text style={[s.gPct, { color: pctColor(p) }]}>{p}%</Text>
+        </View>
+      </Pressable>
+    );
+  };
+  const workBody = (cols2) => {
+    const missingList = missing.length > 0 && (<>
+      <GroupHead title="Missing" count={missing.length} size={20} style={{ marginTop: cols2 ? 0 : 12 }} /><View style={s.hair} />
+      {missing.map((i) => <WorkLine key={i.id} item={i} table={false} onPress={() => openItem(i.id)} onLongPress={pinMenu(i)} />)}
+    </>);
+    const gradedList = scored.length === 0
+      ? <Empty icon="ribbon-outline" title="No grades yet" text="Scores show up here as soon as your teacher grades something." />
+      : (<>
+        <GroupHead title="Graded" count={scored.length} size={20} style={{ marginTop: cols2 ? 0 : 16 }} /><View style={s.hair} />
+        {scored.map(gradedRow)}
+      </>);
+    const summary = cols2 ? (
+      <View style={s.tiles4}>
+        <Tile label="Average of graded work" value={sum.pct != null ? `${sum.pct}%` : '—'} color={sum.pct != null ? pctColor(sum.pct) : undefined} sub={sum.n ? `${sum.got} of ${sum.of} points · ${sum.n} graded` : 'Nothing graded yet'} style={{ flex: 1.4 }} />
+        <Tile label="Missing" value={missing.length} color={missing.length > 0 ? T.red : undefined} sub={missing.length ? 'still to turn in' : 'nothing is late'} style={{ flex: 1 }} />
+        <Tile label="Assigned" value={assigned} sub="to turn in" style={{ flex: 1 }} />
+        <Tile label="Turned in" value={waiting} sub="not graded yet" style={{ flex: 1 }} />
+      </View>
+    ) : (
+      <View style={s.sum}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.sumL}>Average of graded work</Text>
+          <Text style={[s.sumBig, sum.pct != null && { color: pctColor(sum.pct) }]}>{sum.pct != null ? `${sum.pct}%` : '—'}</Text>
+          <Text style={s.sumSub}>{sum.n ? `${sum.got} of ${sum.of} points · ${sum.n} graded` : 'Nothing graded yet'}</Text>
+        </View>
+        <View style={s.sumSide}>
+          <Text style={[s.sumNum, missing.length > 0 && { color: T.red }]}>{missing.length}</Text><Text style={s.sumCap}>missing</Text>
+          <Text style={[s.sumNum, { marginTop: 8 }]}>{waiting}</Text><Text style={s.sumCap}>turned in, not graded yet</Text>
+        </View>
+      </View>
+    );
+    return (
+      <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+        <View style={cols2 ? s.colWide : s.col}>
+          {summary}
+          <Text style={s.fine}>Points earned out of points possible, across everything graded here. Your teacher may weigh work differently, so the grade in the school portal can be different.</Text>
+          {cols2 ? (
+            <View style={s.twoCols}>
+              <View style={s.half}>{missingList || <><GroupHead title="Missing" count={0} size={20} /><View style={s.hair} /><Text style={s.pNone}>Nothing missing. Nice.</Text></>}</View>
+              <View style={s.half}>{gradedList}</View>
+            </View>
+          ) : (<>{missingList}{gradedList}</>)}
+        </View>
+      </ScrollView>
+    );
+  };
+
+  /* ----- Your work as a page of its own (phone, iPad in portrait) ----- */
+  if (tab === 'work' && !wideTabs) {
     return (
       <View style={{ flex: 1, backgroundColor: T.bg }}>
-        <Bar left={<BarBtn mi="arrow-left" label="Back" onPress={() => setView('main')} />}><BarTitle sub={title}>Your work</BarTitle></Bar>
-        <ScrollView contentContainerStyle={s.scroll}>
-          <View style={s.col}>
-            <View style={s.sum}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.sumL}>Average of graded work</Text>
-                <Text style={[s.sumBig, sum.pct != null && { color: pctColor(sum.pct) }]}>{sum.pct != null ? `${sum.pct}%` : '—'}</Text>
-                <Text style={s.sumSub}>{sum.n ? `${sum.got} of ${sum.of} points · ${sum.n} graded` : 'Nothing graded yet'}</Text>
-              </View>
-              <View style={s.sumSide}>
-                <Text style={[s.sumNum, missing.length > 0 && { color: T.red }]}>{missing.length}</Text><Text style={s.sumCap}>missing</Text>
-                <Text style={[s.sumNum, { marginTop: 8 }]}>{waiting}</Text><Text style={s.sumCap}>turned in, not graded yet</Text>
-              </View>
-            </View>
-            <Text style={s.fine}>Points earned out of points possible, across everything graded here. Your teacher may weigh work differently, so the grade in the school portal can be different.</Text>
-            {missing.length > 0 && (<>
-              <GroupHead title="Missing" count={missing.length} size={20} style={{ marginTop: 12 }} /><View style={s.hair} />
-              {missing.map((i) => <WorkLine key={i.id} item={i} onPress={() => openItem(i.id)} onLongPress={pinMenu(i)} />)}
-            </>)}
-            {scored.length === 0 ? <Empty icon="ribbon-outline" title="No grades yet" text="Scores show up here as soon as your teacher grades something." /> : (<>
-              <GroupHead title="Graded" count={scored.length} size={20} style={{ marginTop: 16 }} /><View style={s.hair} />
-              {scored.map((i) => {
-                const g = gradeParts(i.grade), p = Math.round((g.got / g.of) * 100);
-                return (
-                  <Pressable key={i.id} onPress={() => openItem(i.id)} style={({ pressed }) => [s.gRow, pressed && { backgroundColor: '#1F1F1F0D' }]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.gTitle} numberOfLines={2}>{i.title}</Text>
-                      <Text style={s.gSub} numberOfLines={1}>{postedDetail(i)}</Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={s.gScore}>{i.grade}</Text>
-                      <Text style={[s.gPct, { color: pctColor(p) }]}>{p}%</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </>)}
-          </View>
-        </ScrollView>
+        <Bar left={<BarBtn mi="arrow-left" label="Back" onPress={() => setTab(from)} />}><BarTitle sub={title}>Your work</BarTitle></Bar>
+        {workBody(roomy)}
       </View>
     );
   }
 
-  /* ----- the three tabs ----- */
+  /* ----- the tabs ----- */
   const picking = !!sel && tab === 'classwork';
   const picked = picking ? Object.keys(sel).length : 0;
   const allIds = groups.flatMap((g) => g.list.map((i) => i.id));
   const toggle = (id) => setSel((cur) => { const n = { ...(cur || {}) }; if (n[id]) delete n[id]; else n[id] = true; return n; });
   const toggleGroup = (g) => setSel((cur) => { const n = { ...(cur || {}) }; const all = g.list.every((i) => n[i.id]); g.list.forEach((i) => { if (all) delete n[i.id]; else n[i.id] = true; }); return n; });
+  const makeBtn = !!e.openBuilder && (
+    <Pressable onPress={() => e.openBuilder({ course: name })} accessibilityRole="button" accessibilityLabel="Make a review sheet" style={({ pressed, hovered }) => [s.make, (pressed || hovered) && { opacity: 0.85 }]}>
+      <MIcon n="book-open-page-variant-outline" s={20} c={T.brandOn} /><Text style={s.makeTxt}>Make a review sheet</Text>
+    </Pressable>
+  );
   const bar = picking
     ? <Bar left={<BarBtn mi="close" label="Stop picking" onPress={() => setSel(null)} />}
       right={<Pressable onPress={() => setSel(picked === allIds.length ? {} : Object.fromEntries(allIds.map((id) => [id, true])))} hitSlop={8} accessibilityRole="button" style={s.selAllBtn}><Text style={s.selAll}>{picked === allIds.length ? 'Clear' : 'Select all'}</Text></Pressable>}>
       <BarTitle size={17}>{picked ? `${picked} selected` : 'Pick work to study'}</BarTitle>
     </Bar>
-    : tab === 'stream'
-      ? <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={e.openDrawer} />} right={<><BarBtn mi="information-outline" label="About this class" onPress={() => setInfo(true)} /><BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} /></>} />
-      : tab === 'classwork'
-        ? <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={e.openDrawer} />}
-          right={<>{!!e.openBuilder && <BarBtn mi="book-open-page-variant-outline" label="Pick work to study" onPress={() => setSel({})} />}<BarBtn mi="filter-variant" label="Filter by topic" onPress={topicMenu} /><BarBtn mi="card-account-details-outline" label="Your work" onPress={() => setView('work')} /><BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} /></>}>
-          <BarTitle size={17}>{title}</BarTitle>
+    : wideTabs
+      ? (
+        <Bar left={<MenuBtn />}
+          right={<>
+            {makeBtn}
+            {tab === 'classwork' && !!e.openBuilder && <BarBtn mi="checkbox-multiple-marked-outline" label="Pick work to study" onPress={() => setSel({})} />}
+            {tab === 'classwork' && <BarBtn mi="filter-variant" label="Filter by topic" onPress={topicMenu} />}
+            {!!cid && <BarBtn mi="open-in-new" label="Open in Google Classroom" onPress={openWeb} />}
+            <BarBtn mi="information-outline" label="About this class" onPress={() => setInfo(true)} />
+            <BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} />
+          </>}>
+          <BarTitle sub={sub}>{title}</BarTitle>
         </Bar>
-        : <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={e.openDrawer} />} right={<BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} />}><BarTitle center size={17}>{title}</BarTitle></Bar>;
+      )
+      : tab === 'stream'
+        ? <Bar left={<MenuBtn />} right={<><BarBtn mi="information-outline" label="About this class" onPress={() => setInfo(true)} /><BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} /></>} />
+        : tab === 'classwork'
+          ? <Bar left={<MenuBtn />}
+            right={<>{!!e.openBuilder && <BarBtn mi="book-open-page-variant-outline" label="Pick work to study" onPress={() => setSel({})} />}<BarBtn mi="filter-variant" label="Filter by topic" onPress={topicMenu} /><BarBtn mi="card-account-details-outline" label="Your work" onPress={() => setTab('work')} /><BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} /></>}>
+            <BarTitle size={17}>{title}</BarTitle>
+          </Bar>
+          : <Bar left={<MenuBtn />} right={<BarBtn mi="dots-horizontal" label="More options" onPress={classMenu} />}><BarTitle center size={17}>{title}</BarTitle></Bar>;
+
+  const streamItem = ({ item: i }) => <View style={roomy ? s.colPane : s.col}><StreamCard item={i} who={niceName(realName(i.author) ? i.author : '')} onOpen={() => openItem(i.id)} /></View>;
+  const bannerHead = <View style={roomy ? s.colPane : s.col}><Banner name={name} height={roomy ? 150 : 134} radius={12} showTeacher={false} style={{ marginBottom: 12 }} /></View>;
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       {bar}
-      {tab === 'stream' && (
+      {wideTabs && !picking && <TopTabs tab={tab} onTab={setTab} tone={tone} />}
+
+      {tab === 'stream' && (roomy ? (
+        <View style={{ flex: 1, flexDirection: 'row' }}>
+          <ScrollView style={s.left} contentContainerStyle={s.leftIn} showsVerticalScrollIndicator={false}>
+            <View style={s.tiles}>
+              <Tile label="Average" value={sum.pct != null ? `${sum.pct}%` : '—'} color={sum.pct != null ? pctColor(sum.pct) : undefined} style={s.tile2} />
+              <Tile label="Missing" value={missing.length} color={missing.length > 0 ? T.red : undefined} style={s.tile2} />
+              <Tile label="Assigned" value={assigned} style={s.tile2} />
+              <Tile label="Graded" value={sum.n} style={s.tile2} />
+            </View>
+            <View style={s.upCard}>
+              <Text style={s.upHead}>Upcoming</Text>
+              {upcoming.length === 0
+                ? <Text style={s.upNone}>Woohoo, no work due soon!</Text>
+                : upcoming.slice(0, 5).map((i) => <UpRow key={i.id} item={i} onPress={() => openItem(i.id)} />)}
+              <Pressable onPress={() => setTab('classwork')} hitSlop={6} accessibilityRole="link" style={s.upLinkBox}><Text style={s.upLink}>View all</Text></Pressable>
+            </View>
+            {missing.length > 0 && (
+              <View style={s.upCard}>
+                <Text style={[s.upHead, { color: T.red }]}>Missing</Text>
+                {missing.slice(0, 5).map((i) => <UpRow key={i.id} item={i} red onPress={() => openItem(i.id)} />)}
+                {missing.length > 5 && <Pressable onPress={() => setTab('work')} hitSlop={6} accessibilityRole="link" style={s.upLinkBox}><Text style={s.upLink}>All {missing.length} missing</Text></Pressable>}
+              </View>
+            )}
+          </ScrollView>
+          <FlatList style={{ flex: 1 }} data={mine} keyExtractor={(i) => i.id} contentContainerStyle={s.scroll} initialNumToRender={8} windowSize={7} showsVerticalScrollIndicator={false}
+            ListHeaderComponent={bannerHead}
+            ListEmptyComponent={<Empty icon="chatbubble-outline" title="Nothing posted yet" />}
+            renderItem={streamItem} />
+        </View>
+      ) : (
         <FlatList data={mine} keyExtractor={(i) => i.id} contentContainerStyle={s.scroll} initialNumToRender={8} windowSize={7} showsVerticalScrollIndicator={false}
-          ListHeaderComponent={<View style={s.col}><Banner name={name} height={134} radius={12} showTeacher={false} style={{ marginBottom: 12 }} /></View>}
+          ListHeaderComponent={bannerHead}
           ListEmptyComponent={<Empty icon="chatbubble-outline" title="Nothing posted yet" />}
-          renderItem={({ item: i }) => <View style={s.col}><StreamCard item={i} who={niceName(realName(i.author) ? i.author : '')} onOpen={() => openItem(i.id)} /></View>} />
-      )}
+          renderItem={streamItem} />
+      ))}
 
       {tab === 'classwork' && (
         <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-          <View style={s.col}>
+          <View style={table ? s.colTable : s.col}>
             {shown.length === 0 && <Empty icon="file-tray-outline" title="Nothing here yet" />}
             {shown.map((g, gi) => (
               <View key={g.k} style={{ marginTop: gi === 0 && !g.label ? 4 : 28 }}>
                 {!!g.label && (
                   <View style={s.topicRow}>
                     <Text style={[s.topic, { flex: 1 }]} accessibilityRole="header">{g.label}</Text>
+                    {table && <Text style={s.topicN}>{g.list.length}</Text>}
                     {picking && <Pressable onPress={() => toggleGroup(g)} hitSlop={8} accessibilityRole="button" style={s.selAllBtn}><Text style={s.selAll}>{g.list.every((i) => sel[i.id]) ? 'Clear' : 'Select all'}</Text></Pressable>}
                   </View>
                 )}
                 {!!g.label && <View style={s.hair} />}
-                {g.list.map((i) => <WorkLine key={i.id} item={i} selecting={picking} checked={picking && !!sel[i.id]} onPress={() => (picking ? toggle(i.id) : openItem(i.id))} onLongPress={picking ? undefined : pinMenu(i)} />)}
+                {g.list.map((i) => <WorkLine key={i.id} item={i} table={table} selecting={picking} checked={picking && !!sel[i.id]} onPress={() => (picking ? toggle(i.id) : openItem(i.id))} onLongPress={picking ? undefined : pinMenu(i)} />)}
               </View>
             ))}
           </View>
@@ -298,25 +450,33 @@ export function ClassScreen({ name, tab: startTab }) {
 
       {tab === 'people' && (
         <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-          <View style={s.col}>
-            <Text style={[s.topic, { marginTop: 12 }]} accessibilityRole="header">Teachers</Text><View style={s.hair} />
-            {teachers.length === 0 && <Text style={s.pNone}>Your teacher’s name shows up here after the first check of this class.</Text>}
-            {teachers.map((t) => (
-              <View key={t} style={s.pRow}>
-                <View style={[s.av, { backgroundColor: avatarColor(t) }]}><Text style={s.avTxt}>{initialOf(t)}</Text></View>
-                <Text style={s.pName} numberOfLines={1}>{t.toUpperCase()}</Text>
-                <MIcon n="email-outline" s={22} c={T.sub} />
+          <View style={roomy ? s.colWide : s.col}>
+            <View style={roomy ? s.twoCols : undefined}>
+              <View style={roomy ? s.half : undefined}>
+                <Text style={[s.topic, { marginTop: 12 }]} accessibilityRole="header">Teachers</Text><View style={s.hair} />
+                {teachers.length === 0 && <Text style={s.pNone}>Your teacher’s name shows up here after the first check of this class.</Text>}
+                {teachers.map((t) => (
+                  <View key={t} style={s.pRow}>
+                    <View style={[s.av, { backgroundColor: avatarColor(t) }]}><Text style={s.avTxt}>{initialOf(t)}</Text></View>
+                    <Text style={s.pName} numberOfLines={1}>{t.toUpperCase()}</Text>
+                    <MIcon n="email-outline" s={22} c={T.sub} />
+                  </View>
+                ))}
               </View>
-            ))}
-            <Text style={[s.topic, { marginTop: 28 }]} accessibilityRole="header">Classmates</Text><View style={s.hair} />
-            <Text style={s.pNote}>{roster && roster.n ? `${roster.n} classmate${roster.n === 1 ? '' : 's'}. Their names stay in Google Classroom: this app only keeps how many there are, so other students’ names are not copied anywhere.` : 'How many classmates there are shows up here after the first check of this class.'}</Text>
+              <View style={roomy ? s.half : undefined}>
+                <Text style={[s.topic, { marginTop: roomy ? 12 : 28 }]} accessibilityRole="header">Classmates</Text><View style={s.hair} />
+                <Text style={s.pNote}>{roster && roster.n ? `${roster.n} classmate${roster.n === 1 ? '' : 's'}. Their names stay in Google Classroom: this app only keeps how many there are, so other students’ names are not copied anywhere.` : 'How many classmates there are shows up here after the first check of this class.'}</Text>
+              </View>
+            </View>
           </View>
         </ScrollView>
       )}
 
+      {tab === 'work' && wideTabs && workBody(true)}
+
       {picking
         ? <PickBar n={picked} onClass={() => e.openBuilder({ course: name })} onMake={() => e.openBuilder({ course: name, items: Object.keys(sel) })} />
-        : <BottomNav tab={tab} onTab={setTab} />}
+        : !wideTabs && <BottomNav tab={tab} onTab={setTab} />}
       {quill && <QuillZip scope="class" course={name} onClose={() => setQuill(false)} />}
       {info && (
         <Modal visible transparent animationType="fade" onRequestClose={() => setInfo(false)}>
@@ -328,7 +488,7 @@ export function ClassScreen({ name, tab: startTab }) {
               <View style={s.infoRule} />
               <Text style={s.infoLine}>{mine.length} posts · {mine.filter(isWork).length} assignments · {missing.length} missing</Text>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-                {!!cid && <Btn kind="outline" mi="open-in-new" label="Open in Google Classroom" onPress={() => { setInfo(false); Linking.openURL(`https://classroom.google.com/c/${cid}`).catch(() => {}); }} />}
+                {!!cid && <Btn kind="outline" mi="open-in-new" label="Open in Google Classroom" onPress={() => { setInfo(false); openWeb(); }} />}
                 <Btn kind="ghost" label="Close" onPress={() => setInfo(false)} />
               </View>
             </Pressable>
@@ -342,9 +502,21 @@ export function ClassScreen({ name, tab: startTab }) {
 const s = StyleSheet.create({
   scroll: { paddingBottom: 28, paddingTop: 4 },
   col: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 16 },
+  colPane: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 20 },
+  colTable: { width: '100%', maxWidth: 1000, alignSelf: 'center', paddingHorizontal: 24 },
+  colWide: { width: '100%', maxWidth: 1000, alignSelf: 'center', paddingHorizontal: 24 },
+  twoCols: { flexDirection: 'row', gap: 32, alignItems: 'flex-start', marginTop: 8 },
+  half: { flex: 1, minWidth: 0 },
   nav: { flexDirection: 'row', backgroundColor: T.nav, paddingTop: 12 },
   pickBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.nav, paddingTop: 12, paddingHorizontal: 16 },
+  tabs: { flexDirection: 'row', paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: T.hair },
+  tabBtn: { paddingHorizontal: 18, paddingTop: 12, alignItems: 'center', borderTopLeftRadius: 8, borderTopRightRadius: 8 },
+  tabTxt: { fontSize: 14.5, lineHeight: 20, color: T.sub, fontWeight: '500', paddingBottom: 10 },
+  tabLine: { height: 3, alignSelf: 'stretch', borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: 'transparent' },
+  make: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: T.pill, marginRight: 6 },
+  makeTxt: { fontSize: 14, fontWeight: '500', color: T.brandOn },
   topicRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topicN: { fontSize: 13.5, color: T.sub, paddingBottom: 8 },
   selAllBtn: { paddingHorizontal: 12, paddingVertical: 8 },
   selAll: { fontSize: 14, fontWeight: '500', color: T.brand },
   navItem: { flex: 1, alignItems: 'center', gap: 4, paddingBottom: 4 },
@@ -367,10 +539,31 @@ const s = StyleSheet.create({
   wTitle: { fontSize: 15, lineHeight: 21, color: T.ink },
   wSub: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
   wRight: { fontSize: 12.5, fontWeight: '500', maxWidth: 110, textAlign: 'right' },
+  tDue: { width: 190, fontSize: 13, color: T.sub },
+  tStat: { width: 132, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
+  pill: { height: 26, borderRadius: 13, paddingHorizontal: 12, justifyContent: 'center', maxWidth: 132 },
+  pillTxt: { fontSize: 12.5, fontWeight: '500' },
   pRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 60 },
   pName: { flex: 1, fontSize: 14, color: T.ink, letterSpacing: 0.35 },
   pNone: { fontSize: 14, color: T.sub, paddingVertical: 12 },
   pNote: { fontSize: 13.5, color: T.sub, lineHeight: 20, paddingVertical: 10 },
+  left: { width: 344, flexGrow: 0 },
+  leftIn: { paddingLeft: 24, paddingRight: 8, paddingTop: 8, paddingBottom: 28, gap: 16 },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  tiles4: { flexDirection: 'row', gap: 12, marginTop: 8 },
+  tile: { backgroundColor: T.post, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14 },
+  tile2: { width: '47%', flexGrow: 1 },
+  tileL: { fontSize: 12.5, lineHeight: 17, color: T.sub },
+  tileV: { fontSize: 30, lineHeight: 38, color: T.ink, marginTop: 2 },
+  tileS: { fontSize: 12, lineHeight: 16, color: T.sub, marginTop: 1 },
+  upCard: { borderWidth: 1, borderColor: '#DADCE0', borderRadius: 16, paddingTop: 14, paddingBottom: 6, paddingHorizontal: 8 },
+  upHead: { fontSize: 16, lineHeight: 22, color: T.ink, paddingHorizontal: 8, paddingBottom: 6 },
+  upNone: { fontSize: 14, lineHeight: 20, color: T.sub, paddingHorizontal: 8, paddingBottom: 8 },
+  upRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 12 },
+  upTitle: { fontSize: 14, lineHeight: 19, color: T.ink },
+  upWhen: { fontSize: 12, lineHeight: 16, color: T.sub, marginTop: 1 },
+  upLinkBox: { alignSelf: 'flex-end', paddingHorizontal: 10, paddingVertical: 8 },
+  upLink: { fontSize: 13.5, fontWeight: '500', color: T.brand },
   sum: { flexDirection: 'row', backgroundColor: T.post, borderRadius: 16, padding: 20, gap: 16, alignItems: 'center', marginTop: 8 },
   sumL: { fontSize: 14, color: T.sub },
   sumBig: { fontSize: 45, lineHeight: 54, color: T.ink, marginTop: 2 },

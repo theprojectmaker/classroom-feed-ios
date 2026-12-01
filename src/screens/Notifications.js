@@ -81,13 +81,13 @@ export function NotificationsScreen() {
 }
 
 const s = StyleSheet.create({
-  filters: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
+  filters: { width: '100%', maxWidth: 780, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: '#747775', backgroundColor: T.bg },
   chipOn: { backgroundColor: T.pill, borderColor: T.pill },
   chipTxt: { fontSize: 13.5, fontWeight: '500', color: T.sub },
   link: { fontSize: 13.5, fontWeight: '500', color: T.brand },
   list: { paddingBottom: 120 },
-  col: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 8 },
+  col: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 8 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, paddingVertical: 14, paddingHorizontal: 8, borderRadius: 12 },
   av: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avTxt: { color: '#fff', fontSize: 18, fontWeight: '500' },

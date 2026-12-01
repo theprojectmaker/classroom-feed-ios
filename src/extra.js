@@ -46,7 +46,7 @@ export function NotesCard({ item }) {
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <View style={x.card}>
-      <View style={x.cardHead}><MIcon n="note-edit-outline" s={22} c={T.sub} /><Text style={x.cardTitle}>My notes</Text></View>
+      <View style={x.cardHead}><Text style={x.cardTitle}>My notes</Text></View>
       <TextInput multiline value={v} onChangeText={setV} placeholder="Anything to remember: key ideas, questions, what the teacher said…" placeholderTextColor={T.faint} style={x.notes} />
     </View>
   );
@@ -63,7 +63,7 @@ export function StepsCard({ item }) {
   return (
     <View style={x.card}>
       <View style={x.cardHead}>
-        <MIcon n="format-list-checks" s={22} c={T.sub} /><Text style={x.cardTitle}>Steps</Text>
+        <Text style={x.cardTitle}>Steps</Text>
         {steps.length > 0 && <Text style={x.cardCount}>{done}/{steps.length}</Text>}
       </View>
       {steps.length > 0 && <Progress value={done / steps.length} color={T.greenFill} style={{ marginBottom: 6 }} />}
@@ -136,15 +136,15 @@ const x = StyleSheet.create({
   link: { color: T.brand },
   bulletRow: { flexDirection: 'row', gap: 8, paddingLeft: 4 },
   bullet: { fontSize: 15, lineHeight: 22, color: T.sub, minWidth: 18 },
-  card: { marginTop: 24, padding: 16, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: T.line },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
-  cardTitle: { fontSize: 16, fontWeight: '500', color: T.ink, flex: 1 },
+  card: { marginTop: 28, paddingTop: 14, borderTopWidth: 1, borderTopColor: T.line },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  cardTitle: { fontSize: 16, fontWeight: '500', color: T.sub, flex: 1 },
   cardCount: { fontSize: 14, color: T.sub, fontWeight: '500' },
-  notes: { minHeight: 90, fontSize: 15, lineHeight: 22, color: T.ink, fontFamily: 'GoogleSans_400Regular', textAlignVertical: 'top', padding: 0, outlineStyle: 'none' },
+  notes: { minHeight: 72, fontSize: 15, lineHeight: 22, color: T.ink, fontFamily: 'GoogleSans_400Regular', textAlignVertical: 'top', padding: 0, outlineStyle: 'none' },
   step: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   stepTxt: { flex: 1, fontSize: 15, color: T.ink },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  addInput: { flex: 1, fontSize: 15, color: T.ink, fontFamily: 'GoogleSans_400Regular', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: T.line, outlineStyle: 'none' },
+  addInput: { flex: 1, minWidth: 0, fontSize: 15, color: T.ink, fontFamily: 'GoogleSans_400Regular', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: T.line, outlineStyle: 'none' },
   lbl: { fontSize: 14, fontWeight: '500', color: T.sub, marginTop: 22, marginBottom: 8 },
   field: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#747775', borderRadius: 4, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, color: T.ink, fontFamily: 'GoogleSans_400Regular', outlineStyle: 'none' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

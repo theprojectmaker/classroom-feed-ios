@@ -4,13 +4,14 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Updates from 'expo-updates';
 import { AppCtx } from './src/ctx';
-import { T, setClassMeta } from './src/theme';
+import { RAIL, SIDEBAR, T, WIDE, setClassMeta } from './src/theme';
 import { useEngine } from './src/engine';
 import { useAppFonts } from './src/fonts';
+import { load, save } from './src/lib';
 import { Text, MoreMenu, isOpen, niceCourse, workState } from './src/ui';
-import { Bar, BarBtn, BarTitle } from './src/bars';
+import { Bar, BarBtn, BarTitle, MenuBtn } from './src/bars';
 import { classLine } from './src/classes';
-import { ModalDrawer, useModalDrawer } from './src/nav';
+import { ModalDrawer, Sidebar, useModalDrawer } from './src/nav';
 import { ClassesScreen } from './src/screens/Home';
 import { ConnChip } from './src/scancard';
 import { ClassScreen } from './src/screens/Class';
@@ -63,9 +64,19 @@ function Main() {
   const [preview, setPreview] = useState(null);
   const [adding, setAdding] = useState(false);
   const [incoming, setIncoming] = useState(null);
+  // An iPad in landscape (window >= 1024 wide) has a permanent sidebar (288 wide, or a 76 wide rail of icons when you press its ☰; remembered).
+  // Below that — phone, iPad in portrait, Split View — the menu is a pop-over: slides over a dimmed page, drag it shut, swipe in from the left edge.
+  const wide = width >= WIDE;
+  const [sideOpen, setSideOpen] = useState(true);
+  const sideRef = useRef(true);
+  useEffect(() => { load('sideOpen', true).then((v) => { sideRef.current = v !== false; setSideOpen(v !== false); }); }, []);
+  const toggleSide = useCallback(() => { const n = !sideRef.current; sideRef.current = n; setSideOpen(n); save('sideOpen', n); }, []);
+  const sideW = wide ? (sideOpen ? SIDEBAR : RAIL) : 0;
   const popW = Math.min(310, width - 56);
-  const dr = useModalDrawer(popW, true);               // the menu is a pop-over at every size: slides over a dimmed page, drag it shut, swipe in from the left edge
+  const dr = useModalDrawer(popW, !wide);
   const drRef = useRef(dr); drRef.current = dr;
+  const wideRef = useRef(wide); wideRef.current = wide;
+  useEffect(() => { if (wide) drRef.current.close(); }, [wide]); // turned the iPad to landscape with the pop-over open: it becomes the sidebar
   const [menu, setMenu] = useState(null);                // a row's three-dot menu
 
   const openItem = useCallback((id) => setStack((x) => [...x.filter((p) => !(p.t === 'item' && p.id === id)), { t: 'item', id }]), []);
@@ -77,17 +88,17 @@ function Main() {
   const pop = useCallback(() => setStack((x) => x.slice(0, -1)), []);
 
   const ctx = useMemo(() => ({
-    ...engine, ota, wide: false, sideW: 0, tab, todoSeg, setTodoSeg, goTab, pop, openItem, openSheet,
+    ...engine, ota, wide, sideW, tab, todoSeg, setTodoSeg, goTab, pop, openItem, openSheet,
     openClass: (name, tab) => { drRef.current.close(); setStack([{ t: 'class', name, tab }]); }, // like a link in Classroom: the class page replaces whatever was open
     openConnection: () => setStack((x) => (x.some((p) => p.t === 'conn') ? x : [...x, { t: 'conn' }])),
     openFind: () => { drRef.current.close(); setStack([{ t: 'find' }]); },
     openPreview: (file, list) => setPreview({ file, list: list && list.length ? list : [file] }),
     openAdd: () => setAdding(true),
-    openDrawer: () => drRef.current.open(),
+    openDrawer: () => (wideRef.current ? toggleSide() : drRef.current.open()), // ☰: opens the pop-over, or shrinks / grows the sidebar
     openMenu: (items) => setMenu(items),
     // "Make a review sheet": pick a class, then the whole class or some assignments (a page of its own, under the Study entry of the menu)
     openBuilder: (init) => { drRef.current.close(); setStack([{ t: 'builder', course: (init && init.course) || '', items: (init && init.items) || [], n: Date.now() }]); },
-  }), [engine, ota, tab, todoSeg, goTab, pop, openItem, openSheet]);
+  }), [engine, ota, wide, sideW, toggleSide, tab, todoSeg, goTab, pop, openItem, openSheet]);
 
   // A file shared into the app from another app (your notes app, Files…): ask which assignment it is for.
   // (A Homework zip from the older Messages route still opens too, quietly.)
@@ -139,19 +150,24 @@ function Main() {
       else if (top.t === 'sheet') { const sh = engine.study.find((i) => i.id === top.id); title = sh ? sh.title : 'Study sheet'; sub = sh ? niceCourse(sh.course) : ''; }
       else if (top.t === 'builder') title = 'Make a review sheet';
       bar = <Bar left={<BarBtn mi="arrow-left" label="Back" onPress={pop} />} right={chip}><BarTitle sub={sub} size={17}>{title}</BarTitle></Bar>;
-    } else bar = <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={ctx.openDrawer} />} right={chip}><BarTitle>{TAB_TITLE[tab] || ''}</BarTitle></Bar>;
+    } else bar = <Bar left={<MenuBtn />} right={chip}><BarTitle>{TAB_TITLE[tab] || ''}</BarTitle></Bar>;
   }
 
   return (
     <AppCtx.Provider value={ctx}>
       <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }}>
         <UpdateStrip />
-        {bar}
-        <View style={s.body} {...dr.edgeHandlers}>
-          <View style={s.content}>{screen}</View>
+        <View style={s.shell}>
+          {wide && <Sidebar open={sideOpen} onToggle={toggleSide} {...menuProps} />}
+          <View style={s.page}>
+            {bar}
+            <View style={s.body} {...dr.edgeHandlers}>
+              <View style={s.content}>{screen}</View>
+            </View>
+          </View>
         </View>
         <Notice text={engine.notice} bottom={26 + insets.bottom} />
-        <ModalDrawer drawer={dr} width={popW} {...menuProps} />
+        {!wide && <ModalDrawer drawer={dr} width={popW} {...menuProps} />}
         {engine.fresh.length > 0 && (
           <WhatsNew fresh={engine.fresh} onClose={() => engine.setFresh([])}
             onOpen={(it) => { engine.setFresh([]); setTab('classes'); setStack([{ t: 'class', name: it.course || 'Other' }, { t: 'item', id: it.id }]); }} />
@@ -196,6 +212,8 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  shell: { flex: 1, flexDirection: 'row' },
+  page: { flex: 1, minWidth: 0 },
   body: { flex: 1 },
   content: { flex: 1, minWidth: 0 },
   crash: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30, backgroundColor: T.bg },

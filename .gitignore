@@ -40,3 +40,6 @@ yarn-error.*
 
 .claude/
 .secrets/
+
+# local preview fixtures (the real class pictures + sample data used for screenshots): never commit
+/public/

@@ -110,7 +110,7 @@ export function studyView(e, q, now = Date.now()) {
   const c = connInfo(e, now);
   const op = e.outbox.find((o) => o.id === q.op);
   const off = c.live && c.pcKnown && !c.pcOnline ? ` ${c.PcName} looks off: it starts as soon as it is back on.` : '';
-  const big = q.scope === 'class' || q.scope === 'pick'; // a whole class / picked assignments: much more to read, so the wording and the wait are longer
+  const big = studyWait(q) > 15 * 60 * 1000; // a whole class, picked assignments, a guide or a worksheet: much more to read and write, so the wording and the wait are longer
   if (now - q.at > studyWait(q)) return { late: true, title: 'Still working — check back soon', line: off ? off.trim() : `It can take a while when ${c.pcName} is busy${big ? ' and the sheet is big' : ''}. Pull down to refresh.` };
   const title = `Making your ${reqWord(q)}…`;
   if (op) { // the request has not been handed over yet, or is waiting in iCloud for the PC to take it

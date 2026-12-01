@@ -1,7 +1,7 @@
 // Notifications as Google Classroom lists them ("New assignment from …", "New material from …", "New grade from …", "Reminder: Due
 // tomorrow"). They are BUILT from the posts this app already has (so they work on every Wi-Fi, with nothing extra to fetch), and what
 // has been read is kept on this device: everything up to the last "Mark all as read", plus single rows opened since.
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { load, save } from './lib';
 import { DAY, isDone, isWork, realName } from './util';
 import { fullName } from './banner';
@@ -67,7 +67,10 @@ export const isUnread = (n, st = ST) => n.at > st.at && !st.ids[n.id];
 export function useNotifs(items) {
   useEffect(() => { loadRead(); }, []);
   const st = useSyncExternalStore(subscribe, get, get);
-  const list = useMemo(() => buildNotifs(items), [items]);
+  // the clock moves on: a "Due tomorrow" reminder comes and goes with time, and the iPad's sidebar (which shows the count) is never closed
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => { const t = setInterval(() => setMinute(Math.floor(Date.now() / 60000)), 60000); return () => clearInterval(t); }, []);
+  const list = useMemo(() => buildNotifs(items, minute * 60000), [items, minute]);
   const unread = useMemo(() => list.reduce((n, x) => n + (isUnread(x, st) ? 1 : 0), 0), [list, st]);
   return { list, unread, st };
 }

@@ -1,10 +1,14 @@
-// Flashcards from a sheet's "Key terms" block (its lines read "• term: meaning"): tap a card to flip it, then say whether you knew it. "Again" puts the
+// Flashcards from the "Key terms" of study sheets (their lines read "• term: meaning"): tap a card to flip it, then say whether you knew it. "Again" puts the
 // card at the back of the pile, "Got it" takes it out; when the pile is empty you know them all. Nothing is stored: it is a quick drill.
+// One sheet's terms (the Flashcards tab of a sheet), or every term of a class's sheets (the Study tab's Flashcards).
 import React, { useContext, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../theme';
-import { Btn, Chip, MIcon, Progress, Text } from '../ui';
+import { Chip, IconBtn, Text, niceCourse } from '../ui';
+import { PillBtn, ThinProgress } from '../cleanui';
 import { DText, LookCtx, tick } from '../studyui';
+import { parseSheet } from '../study';
 
 /** [{ term, meaning }] from the sheet's "Key terms" teaching block (empty when it has none). */
 export function keyTerms(sheet) {
@@ -19,11 +23,27 @@ export function keyTerms(sheet) {
   return out;
 }
 
-const shuffled = (n) => { const a = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const BIG = { height: 48, borderRadius: 24 };
+/** Every key term of a class's sheets (all classes when `course` is empty), newest sheet first, each term once: [{ term, meaning, from }]. */
+export function collectTerms(study, course) {
+  const out = [], seen = new Set();
+  for (const item of study || []) {
+    if (course && niceCourse(item.course) !== niceCourse(course)) continue;
+    const r = parseSheet(item);
+    if (!r.ok) continue;
+    for (const t of keyTerms(r.sheet)) {
+      const k = t.term.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ ...t, from: r.sheet.title });
+    }
+  }
+  return out;
+}
 
-export function Flashcards({ sheet }) {
-  const terms = useMemo(() => keyTerms(sheet), [sheet]);
+const shuffled = (n) => { const a = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/** The drill itself, for a list of { term, meaning, from? }. */
+export function FlashDeck({ terms }) {
   const look = useContext(LookCtx);
   const total = terms.length;
   const [queue, setQueue] = useState(() => terms.map((_, i) => i));
@@ -32,18 +52,16 @@ export function Flashcards({ sheet }) {
   const [known, setKnown] = useState(0);
   const [again, setAgain] = useState(0);
 
-  if (!total) return <View style={s.quiet}><MIcon n="cards-outline" s={24} c={T.faint} /><Text style={s.quietTxt}>This sheet has no key terms to drill.</Text></View>;
+  if (!total) return <View style={s.none}><Text style={s.noneTxt}>No key terms to drill yet.</Text></View>;
   const restart = (order) => { setQueue(order); setKnown(0); setAgain(0); setFlip(false); };
-  const done = queue.length === 0;
-  if (done) {
+  if (queue.length === 0) {
     return (
-      <View style={s.doneBox}>
-        <View style={s.doneIcon}><MIcon n="check-all" s={34} c={T.green} /></View>
+      <View style={s.done}>
         <Text style={s.doneTitle}>You know all {total} terms</Text>
         <Text style={s.doneSub}>{again ? `${again} time${again === 1 ? '' : 's'} you needed another look.` : 'Every one on the first try.'}</Text>
         <View style={s.btnRow}>
-          <Btn mi="refresh" label="Go again" onPress={() => restart(terms.map((_, i) => i))} style={BIG} />
-          <Btn kind="outline" mi="shuffle-variant" label="Shuffle" onPress={() => restart(shuffled(total))} style={BIG} />
+          <PillBtn on icon="refresh" label="Go again" onPress={() => restart(terms.map((_, i) => i))} />
+          <PillBtn icon="shuffle-variant" label="Shuffle" onPress={() => restart(shuffled(total))} />
         </View>
       </View>
     );
@@ -64,42 +82,65 @@ export function Flashcards({ sheet }) {
           <Chip label="Shuffle" onPress={() => restart(shuffled(total))} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />
         </View>
       </View>
-      <Progress value={known / total} style={{ marginTop: 8, backgroundColor: T.tonal2 }} />
+      <ThinProgress value={known / total} style={{ marginTop: 10 }} />
       <Pressable onPress={() => { tick('tap'); setFlip((f) => !f); }} accessibilityRole="button" accessibilityLabel={flip ? `Meaning: ${back}. Tap to see the term again.` : `Term: ${front}. Tap to flip the card.`}
-        style={({ pressed }) => [s.card, flip && s.cardBack, pressed && { opacity: 0.92 }]}>
-        <Text style={s.side}>{flip ? (defFirst ? 'TERM' : 'MEANING') : (defFirst ? 'MEANING' : 'TERM')}</Text>
+        style={({ pressed }) => [s.card, pressed && { backgroundColor: '#1F1F1F08' }]}>
+        <Text style={s.side}>{flip ? (defFirst ? 'Term' : 'Meaning') : (defFirst ? 'Meaning' : 'Term')}</Text>
         <DText style={[s.cardTxt, flip ? s.backTxt : s.frontTxt, look.comic && { lineHeight: flip ? 32 : 40 }]}>{flip ? back : front}</DText>
-        {!flip && <View style={s.hint}><MIcon n="gesture-tap" s={18} c={T.faint} /><Text style={s.hintTxt}>Think of the answer, then tap to flip</Text></View>}
+        <Text style={s.hint}>{flip ? '' : 'Think of the answer, then tap to flip'}{cur.from ? `${flip ? '' : '  ·  '}${cur.from}` : ''}</Text>
       </Pressable>
       {flip ? (
         <View style={s.btnRow}>
-          <Btn kind="gray" mi="refresh" label="Again" onPress={() => next(false)} style={[BIG, { flex: 1 }]} />
-          <Btn kind="green" mi="check" label="Got it" onPress={() => next(true)} style={[BIG, { flex: 1 }]} />
+          <PillBtn icon="refresh" label="Again" onPress={() => next(false)} style={{ flex: 1 }} />
+          <PillBtn on icon="check" label="Got it" onPress={() => next(true)} style={{ flex: 1 }} />
         </View>
       ) : (
-        <Btn mi="rotate-3d-variant" label="Flip the card" onPress={() => setFlip(true)} style={[BIG, { marginTop: 16 }]} />
+        <View style={s.btnRow}><PillBtn label="Flip the card" onPress={() => setFlip(true)} style={{ flex: 1 }} /></View>
       )}
     </View>
   );
 }
 
+/** A sheet's Flashcards tab. */
+export function Flashcards({ sheet }) {
+  const terms = useMemo(() => keyTerms(sheet), [sheet]);
+  return <FlashDeck terms={terms} />;
+}
+
+/** The deck in a full-screen pop-up (from the Study tab or an assignment page). */
+export function FlashcardsModal({ terms, title = 'Flashcards', onClose }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: '#fff', paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 12 : 0) }}>
+        <View style={s.bar}>
+          <IconBtn mi="close" onPress={onClose} color={T.ink} />
+          <Text style={s.barTitle}>{title}</Text>
+        </View>
+        <ScrollView contentContainerStyle={s.page}><View style={s.wrap}><FlashDeck terms={terms} /></View></ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 const s = StyleSheet.create({
+  bar: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4 },
+  barTitle: { fontSize: 18, fontWeight: '400', color: T.ink, marginLeft: 4 },
+  page: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 60 },
+  wrap: { width: '100%', maxWidth: 640, alignSelf: 'center' },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
-  count: { fontSize: 14, fontWeight: '500', color: T.ink },
+  count: { fontSize: 14, color: T.sub },
   chips: { flexDirection: 'row', gap: 8 },
-  card: { marginTop: 16, minHeight: 260, borderRadius: 24, padding: 24, backgroundColor: '#fff', borderWidth: 1.5, borderColor: T.line, justifyContent: 'center' },
-  cardBack: { backgroundColor: T.brandSoft, borderColor: T.brandSoft },
-  side: { position: 'absolute', top: 16, left: 20, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, color: T.faint },
+  card: { marginTop: 16, minHeight: 280, borderRadius: 12, padding: 24, backgroundColor: '#fff', borderWidth: 1, borderColor: T.line, justifyContent: 'center' },
+  side: { position: 'absolute', top: 14, left: 20, fontSize: 13, color: T.faint },
   cardTxt: { textAlign: 'center', color: T.ink },
   frontTxt: { fontSize: 30, lineHeight: 38 },
-  backTxt: { fontSize: 21, lineHeight: 30, color: T.brandOn },
-  hint: { position: 'absolute', bottom: 14, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  hintTxt: { fontSize: 13, color: T.faint },
+  backTxt: { fontSize: 20, lineHeight: 30 },
+  hint: { position: 'absolute', bottom: 14, left: 20, right: 20, fontSize: 13, color: T.faint, textAlign: 'center' },
   btnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 16 },
-  quiet: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 16, backgroundColor: T.tonal, marginTop: 16 },
-  quietTxt: { flex: 1, fontSize: 15, color: T.sub, lineHeight: 21 },
-  doneBox: { alignItems: 'center', backgroundColor: T.tonal2, borderRadius: 24, padding: 28, marginTop: 8, gap: 6 },
-  doneIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: T.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  none: { paddingVertical: 24 },
+  noneTxt: { fontSize: 15, color: T.sub },
+  done: { alignItems: 'center', paddingVertical: 36, gap: 6 },
   doneTitle: { fontSize: 24, lineHeight: 31, color: T.ink, textAlign: 'center' },
-  doneSub: { fontSize: 15, color: T.sub, textAlign: 'center' },
+  doneSub: { fontSize: 15, color: T.sub, textAlign: 'center', marginBottom: 10 },
 });
