@@ -2,7 +2,7 @@
 // the instructions and attachments on the left, and a "Your work" panel + "Private comments" panel on the right (below on a phone).
 // Add a file or photo, turn it in, and follow it until Classroom has it.
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { WebView } from 'react-native-webview';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,16 +14,12 @@ import { fmtBytes } from '../lib';
 import { fileExists, openFile, resolveLocal } from '../files';
 import { connInfo, turninView } from '../conn';
 import { NotesCard, RichText, StepsCard } from '../extra';
-import { quillCan, sendFileToQuill } from '../quill';
-import { afterMenu } from '../studyui';
-import { FileMark, SectionHead, TextBtn, ThinProgress } from '../cleanui';
-import { ItemStudy } from './ItemStudy';
+import { QuillBtn } from '../quillui';
+import { quillCan } from '../quill';
+import { RequestSheet, StudyStrip, afterMenu } from '../studyui';
 
 const pct = (p) => (p && p.total ? Math.round(((p.done || 0) / p.total) * 100) : 0);
-const TWO = 780;    // from this page width up: two columns (an iPad, even upright): the assignment on the left, your work on the right
-const THREE = 1300; // from here: three (instructions and files | the study tools | your work)
-const nb = (t) => String(t).replace(/ /g, ' '); // no-break spaces: a piece of the meta line never splits in the middle
-const DOT = '  ·  ';                       // the dot stays with the piece before it
+const TWO = 780; // from this width up the page has two columns, as Classroom does
 
 /** The class's teacher, for "Add comment to …": the name from the People page, else whoever posted this. */
 function teacherFor(e, item) {
@@ -33,49 +29,33 @@ function teacherFor(e, item) {
   return realName(item.author) ? niceName(item.author) : '';
 }
 
-/** One file the teacher attached, in the list of files: a small type mark, the name, its size and where it is, and quiet actions. A tap opens it; "Study" makes it
- *  the source of the study sheets under the list; the three dots hold Open, Send to Quill and Get it. */
-function FileRow({ f, files, chosen, wide, last, onOpen, onStudy }) {
+/** A file the teacher attached, as an outlined card. Shows whether it is on the device, in iCloud, or still has to be fetched by the PC. */
+function Attachment({ f, onPress, style }) {
   const e = useContext(AppCtx);
   const local = f.local || e.saved[f.id];
   const p = e.progress[f.id];
-  const busy = !!p && !p.error;
-  const reachable = !!local || (e.net.mode === 'bot' && f.kv !== 0) || !!f.cloud || !!f.p;
+  const reachable = !!local || (e.net.mode === 'bot' && f.kv !== 0) || f.cloud || !!f.p;
   const asked = !!e.wanted[f.id];
   let state, tone = T.sub;
   if (local) { state = 'On this device'; tone = T.green; }
-  else if (busy) state = 'Getting it… ' + pct(p) + '%';
+  else if (p && !p.error) state = `Getting it… ${pct(p)}%`;
   else if (reachable) state = 'Tap to open';
-  else state = asked ? 'Asked your PC: it arrives shortly' : 'Not copied to iCloud yet';
-  const quill = quillCan(f) && (!!local || reachable);
-  const isImg = !!local && /\.(png|jpe?g|gif|heic|webp)$/i.test(f.name || ''); // a picture shows itself; anything else gets a type mark
-  const menu = () => e.openMenu([
-    { label: 'Open', mi: 'open-in-new', onPress: onOpen },
-    ...(quill ? [{ label: 'Send to Quill', mi: 'notebook-edit-outline', onPress: () => afterMenu(() => sendFileToQuill(e, f)) }] : []),
-    { label: chosen ? 'Study from all the files' : 'Study from this file', mi: 'book-open-page-variant-outline', onPress: onStudy },
-    ...(!reachable && !asked ? [{ label: 'Get it', mi: 'cloud-download-outline', onPress: () => e.wantFile(f) }] : []),
-  ]);
-  const acts = (<>
-    {quill && <TextBtn label="Send to Quill" onPress={() => sendFileToQuill(e, f)} />}
-    <TextBtn label="Study" icon={chosen ? 'check' : undefined} onPress={onStudy} />
-  </>);
-  // a roomy row keeps the two actions beside the name; a narrow one (a phone, or half of an iPad page) gives the name the whole width and puts them on a line of their own
+  else state = asked ? 'Asked your PC — it arrives shortly' : 'Not copied to iCloud yet';
   return (
-    <View style={!last && s.hairBottom}>
-      <View style={s.fileRow}>
-        <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={f.name + ', ' + fmtBytes(f.size) + ', ' + state} style={({ pressed }) => [s.fileMain, !wide && { paddingBottom: 6 }, pressed && { backgroundColor: '#1F1F1F0A' }]}>
-          {isImg ? <Image source={{ uri: resolveLocal(local) }} style={s.thumb} accessibilityIgnoresInvertColors /> : <FileMark name={f.name} />}
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.fileName} numberOfLines={2}>{f.name}</Text>
-            <Text style={s.fileSub} numberOfLines={1}><Text style={{ color: tone }}>{fmtBytes(f.size)} · {state}</Text>{chosen ? <Text style={{ color: T.brand }}> · Study source</Text> : null}</Text>
-            {busy && <ThinProgress value={pct(p) / 100} style={{ marginTop: 6, maxWidth: 260 }} />}
-          </View>
-        </Pressable>
-        {wide && acts}
-        <IconBtn mi="dots-vertical" size={22} onPress={menu} color={T.sub} />
+    <Pressable onPress={onPress} style={({ pressed }) => [s.attach, style, pressed && { backgroundColor: T.tonal }]}>
+      <FileBadge name={f.name} size={56} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.fileName} numberOfLines={2}>{f.name}</Text>
+        <Text style={[s.fileSub, { color: tone }]} numberOfLines={1}>{fmtBytes(f.size)} · {state}</Text>
+        {p && !p.error && <Progress value={pct(p) / 100} style={{ marginTop: 6 }} />}
+        {/* one tap to Quill (gets the file first if it is not on the device); only for what Quill can open: PDFs and pictures */}
+        {(!!local || reachable) && !(p && !p.error) && quillCan(f) && <View style={s.quillRow}><QuillBtn file={f} small /></View>}
       </View>
-      {!wide && <View style={[s.fileActs, { marginLeft: (isImg ? 40 : 28) + 2 }]}>{acts}</View>}
-    </View>
+      {local ? <MIcon n="check-circle" s={22} c={T.greenFill} />
+        : p && !p.error ? <ActivityIndicator color={T.brand} />
+          : reachable ? <MIcon n="cloud-download-outline" s={22} c={T.brand} />
+            : asked ? <MIcon n="clock-outline" s={22} c={T.faint} /> : <Btn small kind="soft" label="Get it" onPress={() => e.wantFile(f)} />}
+    </Pressable>
   );
 }
 
@@ -192,7 +172,7 @@ export function ItemScreen({ id }) {
   const { items, pop, openPreview, deleteItem, notify } = e;
   const [askEmpty, setAskEmpty] = useState(false);
   const [askResubmit, setAskResubmit] = useState(false);
-  const [studyFile, setStudyFile] = useState(null); // the file picked as the source of the study sheets (null = all the files)
+  const [asking, setAsking] = useState(false); // the "Review sheet" request pop-up
   const { width } = useWindowDimensions();
   const [cw, onPageLayout] = useLayoutWidth(width - (e.sideW || 0)); // corrected by onLayout once the page is drawn
   const item = items.find((i) => i.id === id);
@@ -204,8 +184,7 @@ export function ItemScreen({ id }) {
     return () => clearTimeout(t);
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!item) return <View style={{ flex: 1, backgroundColor: '#fff', justifyContent: 'center' }}><Text style={[s.none, { textAlign: 'center' }]}>This post is not here any more.</Text><View style={{ alignItems: 'center', marginTop: 16 }}><Btn kind="outline" label="Go back" onPress={pop} /></View></View>;
-  const three = cw >= THREE;
-  const two = cw >= TWO && !three; // two columns: instructions and files on the left, Your work + Private comments on the right — as Classroom does
+  const two = cw >= TWO; // big screen: instructions on the left, Your work + Private comments on the right — as Classroom does
   const work = isWork(item);
   const canStudy = !item.mine && (work || item.kind === 'material'); // a post your PC can make a review sheet from (not a plain announcement or message)
   const ws = workState(item);
@@ -229,7 +208,9 @@ export function ItemScreen({ id }) {
   const stateWord = queued ? 'Turning in…' : turnedIn ? (/late/i.test(item.status || '') ? 'Turned in late' : 'Turned in') : excused ? 'Excused' : graded ? 'Graded' : ws === 'late' ? 'Missing' : ws === 'done' ? 'Done' : 'Assigned';
   const stateColor = ws === 'late' ? T.red : turnedIn || graded ? T.green : T.ink;
   const author = realName(item.author) ? niceName(item.author) : '';
+  const line1 = [author, postedDetail(item)].filter(Boolean).join('  •  ');
   const pts = item.points ? item.points + (item.points === '1' ? ' point' : ' points') : cb.points; // what it is worth, read from Classroom's own header (older posts: from the text)
+  const line2 = [item.topic, pts].filter(Boolean).join('  •  ');
   const due = work ? (item.dueAt || item.due ? 'Due ' + shortDue(item) : 'No due date') : '';
 
   const addAssets = async (assets) => { for (const a of assets) await e.addWork(item, a); };
@@ -257,7 +238,7 @@ export function ItemScreen({ id }) {
     ...(Platform.OS !== 'web' ? [{ label: 'Camera', mi: 'camera-outline', onPress: takePhoto }] : []),
   ]);
   const moreMenu = () => e.openMenu([
-    ...(canStudy && e.openBuilder ? [{ label: 'More study options', mi: 'book-open-page-variant-outline', onPress: () => e.openBuilder({ course: item.course, items: [item.id] }) }] : []),
+    ...(canStudy ? [{ label: 'Review sheet', mi: 'book-open-page-variant-outline', onPress: () => afterMenu(() => setAsking(true)) }] : []),
     { label: item.starred ? 'Unpin' : 'Pin to the top of Home', mi: item.starred ? 'pin-off-outline' : 'pin-outline', onPress: () => e.togglePin(item) },
     ...(item.url ? [{ label: 'Open in Google Classroom', mi: 'open-in-new', onPress: () => Linking.openURL(item.url).catch(() => notify('That only opens on normal internet.')) }] : []),
     ...(item.mine ? [{ label: 'Delete', mi: 'delete-outline', onPress: () => { deleteItem(item.id); pop(); } }] : []),
@@ -370,66 +351,49 @@ export function ItemScreen({ id }) {
     ? <PrivateComments item={item} />
     : (!!item.comments && <View style={s.panel}><View style={s.panelHead}><MIcon n="account-outline" s={24} c={T.ink} /><Text style={s.panelTitle}>Private comments</Text></View><Text style={s.body}>{item.comments}</Text></View>);
 
-  const head = (
-    <View>
-      <View style={s.headRow}>
-        <Text style={s.title} selectable>{item.title}</Text>
-        <IconBtn mi="dots-vertical" onPress={moreMenu} size={24} color={T.ink} style={{ marginTop: -4, marginRight: -10 }} />
-      </View>
-      {/* each piece keeps its words together (no breaking "10 / points" or "11:31 / PM"); a line can only break after a dot */}
-      <Text style={s.meta} selectable>
-        {[author, postedDetail(item)].filter(Boolean).map(nb).join(DOT)}
-        {!!due && <Text style={ws === 'late' ? { color: T.red } : null}>{(author || postedDetail(item) ? DOT : '') + nb(due)}</Text>}
-        {!!pts && <Text>{DOT + nb(pts)}</Text>}
-        {item.starred && <Text style={{ color: T.amber, fontWeight: '500' }}>{DOT + 'Pinned'}</Text>}
-      </Text>
-      {hasUpdate(item) && <Text style={s.updateLine}>Updated · {item.change_note || item.changeNote}</Text>}
-      <View style={s.rule} />
-    </View>
-  );
-  const instructions = (
-    <View>
-      {!!cb.text && <View style={s.instr}><RichText text={cb.text} /></View>}
-      {answerCard}
-    </View>
-  );
-  const sideW = cw >= 1000 ? 380 : 340;
-  const inner = Math.min(cw, 1500) - 48; // the page's own side padding (24 + 24); a phone's is 16 + 16
-  const colW = three ? (inner - 56 - sideW) / 2 : two ? inner - 28 - sideW : Math.min(cw, 1500) - 32; // the width of the column the files sit in
-  const filesBlock = theirs.length > 0 && (
-    <View>
-      <SectionHead title="Files" count={theirs.length} />
-      {theirs.map((f, k) => (
-        <FileRow key={f.id} f={f} files={files} chosen={studyFile === f.id} wide={colW >= 560} last={k === theirs.length - 1}
-          onOpen={() => openPreview(f, files)} onStudy={() => setStudyFile(studyFile === f.id ? null : f.id)} />
-      ))}
-    </View>
-  );
-  const studyBlock = canStudy && <ItemStudy item={item} files={theirs} picked={studyFile} onPick={setStudyFile} flush={three} />;
-  const personal = <View><StepsCard item={item} /><NotesCard item={item} /></View>;
-  const classroomLink = !!item.url && <View style={{ marginTop: 28, alignItems: 'flex-start' }}><Btn kind="outline" mi="open-in-new" label="Open in Google Classroom" onPress={() => Linking.openURL(item.url).catch(() => notify('That only opens on normal internet.'))} /></View>;
-
   return (
     <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
       {/* the keyboard pushes the page up instead of covering the comment box */}
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
-        {three ? (
-          // an iPad in landscape with room to spare: the assignment | the study tools beside its files | your work
-          <View style={[s.wrap, s.cols]}>
-            <View style={s.col}>{head}{instructions}{filesBlock}</View>
-            <View style={s.col}>{studyBlock}{personal}{classroomLink}</View>
-            <View style={{ width: sideW }}>{yourWork}{comments}</View>
+        <View style={[s.wrap, two && s.wrapTwo]}>
+          <View style={two ? { flex: 1, minWidth: 0 } : null}>
+            <View style={s.headRow}>
+              {two && <RowIcon item={item} size={40} />}
+              <Text style={[s.title, two && s.titleBig]}>{item.title}</Text>
+              <IconBtn mi="dots-vertical" onPress={moreMenu} size={24} color={T.ink} style={{ marginTop: two ? 0 : -6, marginRight: -10 }} />
+            </View>
+            <View style={s.metaBox}>
+              {!!line1 && <Text style={s.meta1}>{line1}</Text>}
+              {!!(line2 || due) && <Text style={s.meta2}>{line2}{line2 && due ? '  |  ' : ''}<Text style={ws === 'late' && due ? { color: T.red } : null}>{due}</Text></Text>}
+              {item.starred && <View style={s.pinned}><MIcon n="pin" s={14} c={T.amberFill} /><Text style={s.pinnedTxt}>Pinned</Text></View>}
+            </View>
+            {hasUpdate(item) && (
+              <View style={s.update}><MIcon n="bell-ring-outline" s={20} c={T.red} /><Text style={s.updateTxt}>Updated · {item.change_note || item.changeNote}</Text></View>
+            )}
+
+            <View style={s.divider2} />
+            {!!cb.text && <View style={s.instr}><RichText text={cb.text} /></View>}
+            {answerCard}
+
+            {theirs.length > 0 && (
+              <View style={[s.attachWrap, two && { marginRight: 0 }]}>
+                {theirs.map((f) => <Attachment key={f.id} f={f} style={two ? s.attachHalf : null} onPress={() => openPreview(f, files)} />)}
+              </View>
+            )}
+
+            {canStudy && <StudyStrip item={item} onAsk={() => setAsking(true)} />}
+
+            {!two && yourWork}
+            {!two && comments}
+
+            <StepsCard item={item} />
+            <NotesCard item={item} />
+            {!!item.url && <View style={{ marginTop: 24, alignItems: 'flex-start' }}><Btn kind="outline" mi="open-in-new" label="Open in Google Classroom" onPress={() => Linking.openURL(item.url).catch(() => notify('That only opens on normal internet.'))} /></View>}
           </View>
-        ) : two ? (
-          <View style={[s.wrap, s.cols]}>
-            <View style={s.col}>{head}{instructions}{filesBlock}{studyBlock}{classroomLink}</View>
-            <View style={{ width: sideW }}>{yourWork}{comments}{personal}</View>
-          </View>
-        ) : (
-          // a phone, or a narrow window: one column, in the order you meet things
-          <View style={s.wrap}>{head}{instructions}{filesBlock}{yourWork}{studyBlock}{comments}{personal}{classroomLink}</View>
-        )}
+          {two && <View style={s.side}>{yourWork}{comments}</View>}
+        </View>
       </ScrollView>
+      {asking && <RequestSheet course={item.course} item={item} onClose={() => setAsking(false)} />}
     </View>
   );
 }
@@ -519,20 +483,21 @@ export function AttachPicker({ incoming, items, onPick, onClose }) {
 
 const s = StyleSheet.create({
   page: { paddingBottom: 120 },
-  wrap: { width: '100%', maxWidth: 1500, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8 },
-  cols: { paddingHorizontal: 24, flexDirection: 'row', alignItems: 'flex-start', gap: 28 },
-  col: { flex: 1, minWidth: 0 },
-  thumb: { width: 40, height: 40, borderRadius: 4, backgroundColor: '#E3E3E3' },
+  wrap: { width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8 },
+  wrapTwo: { paddingHorizontal: 24, flexDirection: 'row', alignItems: 'flex-start', gap: 24 },
+  side: { width: 340 },
   headRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, paddingTop: 4 },
-  title: { flex: 1, fontSize: 24, fontWeight: '400', color: T.ink, lineHeight: 32 },
-  meta: { marginTop: 6, fontSize: 14, lineHeight: 21, color: T.sub },
-  updateLine: { marginTop: 8, fontSize: 14, fontWeight: '500', color: T.red },
-  rule: { height: 1, backgroundColor: T.line, marginTop: 16 },
-  instr: { paddingTop: 18 },
-  fileRow: { flexDirection: 'row', alignItems: 'center' },
-  fileActs: { flexDirection: 'row', flexWrap: 'wrap', marginTop: -4, paddingBottom: 6 }, // under the name; its marginLeft makes the labels line up with it (mark + 14 px gap - 12 px button padding)
-  fileMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingRight: 8 },
-  hairBottom: { borderBottomWidth: 1, borderBottomColor: T.line },
+  title: { flex: 1, fontSize: 28, fontWeight: '400', color: T.ink, lineHeight: 36 },
+  titleBig: { fontSize: 32, lineHeight: 40 },
+  metaBox: { marginTop: 14, gap: 8 },
+  meta1: { fontSize: 14, color: T.sub, lineHeight: 20 },
+  meta2: { fontSize: 14, color: T.ink, lineHeight: 20 },
+  pinned: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  pinnedTxt: { fontSize: 13, color: T.amber, fontWeight: '500' },
+  update: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, backgroundColor: T.redSoft },
+  updateTxt: { flex: 1, color: T.red, fontWeight: '500', fontSize: 14 },
+  divider2: { height: 1, backgroundColor: T.line, marginTop: 16 },
+  instr: { paddingTop: 16 },
   none: { fontSize: 14, color: T.sub },
   body: { fontSize: 14, lineHeight: 20, color: T.ink },
   answerCard: { marginTop: 20, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: T.line, backgroundColor: '#fff', gap: 12 },

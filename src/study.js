@@ -8,19 +8,16 @@ import { cleanFig } from './figdata';
 
 export { cleanFig };
 
-/** The sheet kinds a request may ask for. The PC writes the sheet (engine.requestStudy). 'guide' = a study guide (teaching, key terms, a short self-check);
- *  'worksheet' = a printable worksheet LIKE the source (same sections and question types, new content, an answer key). */
-export const STUDY_KINDS = ['custom', 'teacher', 'reteach', 'notes', 'review', 'guide', 'worksheet'];
+/** The sheet kinds a request may ask for. The PC writes the sheet (engine.requestStudy). */
+export const STUDY_KINDS = ['custom', 'teacher', 'reteach', 'notes', 'review'];
 /** What a request studies from: 'class' = everything the class posted, 'pick' = the chosen posts (`items`); none = the old one-post / latest-day request. */
 export const STUDY_SCOPES = ['class', 'pick'];
-export const LEVELS = ['easier', 'same', 'harder'];
 export const STUDY_WAIT = 15 * 60 * 1000;      // an asked-for sheet is "being made" for this long, then "still working — check back soon"
-export const STUDY_WAIT_LONG = 30 * 60 * 1000; // a whole class, a pile of picked assignments, a guide or a worksheet is much more to read and write: ten minutes and more is normal
+export const STUDY_WAIT_LONG = 30 * 60 * 1000; // a whole class or a pile of picked assignments is much more to read: ten minutes and more is normal
 export const STUDY_KEEP = 3 * 60 * 60 * 1000;  // …and forgotten after this
-const LONG_KINDS = ['guide', 'worksheet'];
-/** How long a request is "being made" before the card says "still working": longer for a whole class / picked assignments / a guide / a worksheet. */
-export const studyWait = (q) => (q && (STUDY_SCOPES.includes(q.scope) || LONG_KINDS.includes(q.kind)) ? STUDY_WAIT_LONG : STUDY_WAIT);
-/** A short stable key for a list of ids (so two different picks of the same class, or two different file choices, are two different requests). */
+/** How long a request is "being made" before the card says "still working": longer for a whole class / picked assignments. */
+export const studyWait = (q) => (q && STUDY_SCOPES.includes(q.scope) ? STUDY_WAIT_LONG : STUDY_WAIT);
+/** A short stable key for a list of post ids (so two different picks of the same class are two different requests). */
 export function idsKey(ids) {
   const s = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x || '')).filter(Boolean))].sort().join('|');
   let h = 5381;
@@ -29,29 +26,25 @@ export function idsKey(ids) {
 }
 
 /* ---------- wording ---------- */
-export const KIND_LABEL = { review: 'Review', notes: 'Notes review', reteach: 'Re-teach', hebrew: 'Hebrew week', math: 'Practice', custom: 'Review questions', teacher: 'Practice problems', guide: 'Study guide', worksheet: 'Worksheet' };
-export const KIND_TONE = { review: 'blue', notes: 'violet', reteach: 'amber', hebrew: 'green', math: 'blue', custom: 'gray', teacher: 'violet', guide: 'gray', worksheet: 'gray' };
-export const KIND_ICON = { review: 'book-open-page-variant-outline', notes: 'notebook-outline', reteach: 'lightbulb-on-outline', hebrew: 'translate', math: 'calculator-variant-outline', custom: 'text-box-edit-outline', teacher: 'human-male-board', guide: 'book-open-page-variant-outline', worksheet: 'file-document-outline' };
+export const KIND_LABEL = { review: 'Review', notes: 'Notes review', reteach: 'Re-teach', hebrew: 'Hebrew week', math: 'Practice', custom: 'Custom', teacher: 'Study teacher' };
+export const KIND_TONE = { review: 'blue', notes: 'violet', reteach: 'amber', hebrew: 'green', math: 'blue', custom: 'gray', teacher: 'violet' };
+export const KIND_ICON = { review: 'book-open-page-variant-outline', notes: 'notebook-outline', reteach: 'lightbulb-on-outline', hebrew: 'translate', math: 'calculator-variant-outline', custom: 'text-box-edit-outline', teacher: 'human-male-board' };
 export const kindLabel = (k) => KIND_LABEL[k] || (k ? String(k).charAt(0).toUpperCase() + String(k).slice(1) : 'Review');
 export const TYPE_LABEL = { mc: 'Multiple choice', tf: 'True or false', short: 'Short answer', fill: 'Fill in the blank', solve: 'Solve it', translate: 'Translate', graph: 'Graph it' };
 /** What a request is called while it is being made ("Making your review sheet…"). */
-export const REQ_WORD = { custom: 'review sheet', teacher: 'practice problems', reteach: 'teaching sheet', notes: 'notes review', review: 'review sheet', guide: 'study guide', worksheet: 'worksheet' };
+export const REQ_WORD = { custom: 'review sheet', teacher: 'practice problems', reteach: 'teaching sheet', notes: 'notes review', review: 'review sheet' };
 export const reqWord = (q) => `${q && q.scope === 'class' ? 'whole-class ' : ''}${REQ_WORD[q && q.kind] || 'sheet'}`;
 const plural0 = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-/** How long the writer needs, in words, for a request that reads `count` posts (scope 'class' or 'pick'), or for one assignment (no scope). */
-export function studyEta(scope, count, kind) {
+/** How long the writer needs, in words, for a request that reads `count` posts (scope 'class' or 'pick'). */
+export function studyEta(scope, count) {
   if (scope === 'class') return 'about 10 minutes';
-  if (!scope) return kind === 'worksheet' ? 'about 4 to 6 minutes' : 'about 3 to 5 minutes';
   const n = Math.max(1, Number(count) || 1);
   return n <= 2 ? 'about 3 to 5 minutes' : n <= 6 ? 'about 5 to 8 minutes' : 'about 8 to 12 minutes';
 }
-/** The line a "Making your sheet…" row shows for a request that is bigger than a minute: a whole class, picked assignments, one assignment's guide or worksheet. */
-export function scopeWaitLine(q) {
-  if (q.scope === 'class') return `Reading everything ${q.course || 'the class'} has posted. A whole class can take 10 minutes.`;
-  if (q.scope === 'pick') return `Reading ${plural0(q.nItems || 1, 'assignment')}. This takes ${studyEta('pick', q.nItems)}.`;
-  const what = q.nFiles ? plural0(q.nFiles, 'file') : 'the assignment and its files';
-  return q.kind === 'worksheet' ? `Reading ${what}, then writing a worksheet like it. This takes ${studyEta('', 1, 'worksheet')}.` : `Reading ${what}. This takes ${studyEta('', 1, q.kind)}.`;
-}
+/** The line a "Making your sheet…" card shows for a whole-class / picked-assignments request. */
+export const scopeWaitLine = (q) => (q.scope === 'class'
+  ? `Reading everything ${q.course || 'the class'} has posted. A whole class can take 10 minutes.`
+  : `Reading ${plural0(q.nItems || 1, 'assignment')}. This takes ${studyEta('pick', q.nItems)}.`);
 
 /** "10 questions · Plasma membrane" -> "Plasma membrane": the card already says how many questions there are. */
 export const cleanSubtitle = (s) => String(s || '').replace(/^\s*\d+\s+questions?\s*[·•\-–—:]?\s*/i, '').trim();
@@ -64,31 +57,6 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 const FIGS_PER_SHEET = 30; // a sheet that carries more pictures than this is drawn without the extra ones
 const FONTS = ['comic', 'serif', 'sans', 'hebrew'];
 const SCOPES = ['class', 'pick', 'item', 'day'];
-
-/** A worksheet's sections: [{ h, directions, from, to }] with from / to = question numbers; ones that name no question of this sheet are dropped. */
-function cleanSections(list, qs) {
-  const ns = qs.map((q) => q.n);
-  const lo = ns.length ? Math.min(...ns) : 0, hi = ns.length ? Math.max(...ns) : 0;
-  const out = [];
-  for (const x of arr(list).slice(0, 12)) {
-    if (!x || typeof x !== 'object') continue;
-    let from = Math.round(Number(x.from)), to = Math.round(Number(x.to));
-    if (!(from > 0)) from = lo;
-    if (!(to > 0)) to = hi;
-    if (to < from) [from, to] = [to, from];
-    if (!ns.some((n) => n >= from && n <= to)) continue;
-    const h = str(x.h).slice(0, 120), directions = str(x.directions).slice(0, 600);
-    if (h || directions) out.push({ h, directions, from, to });
-  }
-  return out.sort((a, b) => a.from - b.from);
-}
-/** Where a sheet came from: the post's id and the names of the files it read (both optional). */
-function cleanSource(x) {
-  if (!x || typeof x !== 'object') return null;
-  const itemId = str(x.itemId);
-  const fileNames = arr(x.fileNames).map(str).filter(Boolean).slice(0, 8);
-  return itemId || fileNames.length ? { itemId, fileNames } : null;
-}
 
 function normalize(j, item) {
   let figs = 0;
@@ -121,9 +89,6 @@ function normalize(j, item) {
     title: str(j.title) || (item && item.title) || 'Study sheet',
     subtitle: str(j.subtitle),
     scope: SCOPES.includes(scope) ? scope : '',             // (v2) what it was made from: the whole class, picked assignments, one post, a school day
-    layout: str(j.layout).toLowerCase() === 'worksheet' ? 'worksheet' : '', // (v3) 'worksheet': printed like a teacher's worksheet, in sections
-    sections: cleanSections(j.sections, qs),               // (v3) [{ h, directions, from, to }]: a worksheet's parts, from / to = question numbers
-    source: cleanSource(j.source),                         // (v3) { itemId, fileNames }: the post (and files) the sheet was made from
     sources: arr(j.sources).filter((x) => x && typeof x === 'object').map((x) => ({ id: str(x.id), title: str(x.title), kind: str(x.kind) })),
     topics: arr(j.topics).map(str).filter(Boolean).slice(0, 30),
     teach: arr(j.teach).filter((b) => b && typeof b === 'object').map((b) => { const o = { h: str(b.h), t: str(b.t) }; const fig = takeFig(b.fig); if (fig) o.fig = fig; return o; }).filter((b) => b.h || b.t),
@@ -236,52 +201,17 @@ export const sheetStamp = (s) => Math.max(s.updated_at || 0, s.created_at || 0, 
  * Has the sheet that request `q` asked for arrived? Any sheet of that class newer than everything the class had when the request
  * was made (q.base, both on the PC's clock, so this iPad's clock does not matter) — and not older than the request by more than 10 min.
  */
-/** Was this sheet made from post `id` (v3 sheets say so in `source`, older ones list it in `sources`)? */
-export const fromItem = (sheet, id) => !!id && !!sheet && ((!!sheet.source && sheet.source.itemId === id) || sheet.sources.some((x) => x.id === id));
 export const studyArrived = (q, sheets) => sheets.some((s) => {
   if (!(niceCourse(s.course) === niceCourse(q.course) && sheetStamp(s) > (q.base || 0) && sheetStamp(s) >= q.at - 10 * 60 * 1000)) return false;
-  const scoped = STUDY_SCOPES.includes(q.scope), long = LONG_KINDS.includes(q.kind);
-  if (!scoped && !long) return true; // an older-style request: any newer sheet of the class answers it
+  if (!STUDY_SCOPES.includes(q.scope)) return true; // an older-style request: any newer sheet of the class answers it
   // A whole-class / picked-assignments request is answered by a sheet that says it was made that way (a school day's own sheet arriving
   // while the long one is still being written must not clear it): scope 'class', or scope 'pick' with at least one of the picked posts.
-  // A guide / worksheet is answered by a sheet of that kind (made from the asked-for post, when it names one).
   const r = parseSheet(s);
-  if (!r.ok) return false;
-  if (long && r.sheet.kind !== q.kind) return false;
-  if (scoped) {
-    if (r.sheet.scope !== q.scope) return false;
-    if (q.scope === 'class') return true;
-    const want = new Set(q.ids || []);
-    return !want.size || r.sheet.sources.some((x) => want.has(x.id));
-  }
-  return !q.item || fromItem(r.sheet, q.item);
+  if (!r.ok || r.sheet.scope !== q.scope) return false;
+  if (q.scope === 'class') return true;
+  const want = new Set(q.ids || []);
+  return !want.size || r.sheet.sources.some((x) => want.has(x.id));
 });
-
-/** The sheets made from one post, newest first: [{ item (the sheet's library item), sheet }]. */
-export function sheetsFor(study, post) {
-  const out = [];
-  for (const s of study || []) {
-    const r = parseSheet(s);
-    if (!r.ok) continue;
-    if (fromItem(r.sheet, post.id) || String(s.id).endsWith('-' + post.id)) out.push({ item: s, sheet: r.sheet });
-  }
-  return out.sort((a, b) => sheetStamp(b.item) - sheetStamp(a.item));
-}
-/** How many pictures (figures beside questions and in the teaching) a sheet carries. */
-export const figCount = (sheet) => (sheet ? sheet.questions.filter((q) => q.fig).length + sheet.teach.filter((b) => b.fig).length : 0);
-/** The look of a sheet in words, for a list row ('' for the app's normal look). */
-export const styleWord = (sheet) => (sheet && sheet.style && sheet.style.font === 'comic' ? 'Comic worksheet' : '');
-/** Open a sheet already on a tab ('learn' | 'practice' | 'all' | 'test' | 'cards'): set just before openSheet(id); the sheet screen takes it once. */
-const START = new Map();
-export const startSheetIn = (id, mode) => { START.set(id, mode); };
-export const takeSheetStart = (id) => { const m = START.get(id); START.delete(id); return m || null; };
-/** The sheet open in the right-hand pane of the Study tab on a wide screen (an iPad): the tab and the full-page sheet screen both read and set it. */
-let SELECTED = '';
-const selSubs = new Set();
-const selSubscribe = (f) => { selSubs.add(f); return () => { selSubs.delete(f); }; };
-export const selectedSheet = () => SELECTED;
-export function selectSheet(id) { SELECTED = id || ''; selSubs.forEach((f) => f()); }
-export const useSelectedSheet = () => useSyncExternalStore(selSubscribe, selectedSheet, selectedSheet);
 
 /* ---------- progress, per sheet, on this device ---------- */
 // { [sheet id]: { u: the sheet's updated_at when this was written, got: { [question n]: 1 | 0 }, run: [question n…] | null (the round being

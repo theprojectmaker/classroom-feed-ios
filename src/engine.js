@@ -16,9 +16,7 @@ import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveF
 import { cancelReminders, scheduleReminders } from './remind';
 import { isStudy, niceCourse } from './util';
 import { autoScanGap, connInfo } from './conn';
-import { LEVELS, STUDY_KEEP, STUDY_KINDS, STUDY_SCOPES, idsKey, sheetStamp, studyArrived, studyWait } from './study';
-
-const LONG_KINDS_E = ['guide', 'worksheet']; // sheets that take a while to write (the engine keeps looking for them for longer)
+import { STUDY_KEEP, STUDY_KINDS, STUDY_SCOPES, idsKey, sheetStamp, studyArrived, studyWait } from './study';
 import { SEED } from './seed';
 
 const BOT_UPLOAD_MAX = 23 * 1024 * 1024; // the bot stores files up to 24 MB; bigger ones always travel through iCloud
@@ -575,14 +573,13 @@ export function useEngine({ onOpenItem }) {
   /* ---------- study sheets ---------- */
   /**
    * Asks the PC for a study sheet. The request goes out like every other one (outbox -> the bot, or the iCloud inbox), as
-   *   { t: 'study', course, kind: 'custom' | 'teacher' | 'reteach' | 'notes' | 'review' | 'guide' | 'worksheet', n: 5..50, item: <post id or ''>, note: <text or ''>,
-   *     scope?: 'class' | 'pick', items?: [post ids], files?: [file ids of that post], level?: 'easier' | 'same' | 'harder', answers?: boolean }
-   * `scope` 'class' = study everything the class has posted; 'pick' = the posts in `items` (1..40 ids). Without a scope it is one post (`item`) or the latest
-   * day. `files` (up to 6, one post only) = the attachments to read; none = all the readable ones. `level` and `answers` (include the answer key) are for
-   * worksheets and practice. Returns 'queued', 'duplicate' (the same request is already being made) or 'invalid'. Until the sheet arrives the Study
-   * tab shows a "Making your sheet…" row for it (`studyReq`).
+   *   { t: 'study', course, kind: 'custom' | 'teacher' | 'reteach' | 'notes' | 'review', n: 5..50, item: <post id or ''>, note: <text or ''>,
+   *     scope?: 'class' | 'pick', items?: [post ids] }
+   * `scope` 'class' = study everything the class has posted; 'pick' = study the posts in `items` (1..40 ids). Without a scope it is the
+   * older request (one post, or the latest day). Returns 'queued', 'duplicate' (the same request is already being made) or 'invalid'.
+   * Until the sheet arrives the Study tab shows a "Making your sheet…" card for it (`studyReq`).
    */
-  const requestStudy = useCallback(({ course, kind = 'custom', n = 20, item = '', note = '', scope = '', items: picked = [], files: fileIds = [], level = '', answers } = {}) => {
+  const requestStudy = useCallback(({ course, kind = 'custom', n = 20, item = '', note = '', scope = '', items: picked = [] } = {}) => {
     const c = String(course || '').trim();
     if (!c) return 'invalid';
     const nc = niceCourse(c); // the app shows a class without its year ("P3 BIOLOGY H"); Classroom (and the PC) name it "P3 BIOLOGY H 2026-27"
@@ -592,21 +589,18 @@ export function useEngine({ onOpenItem }) {
     const ids = sc === 'pick' ? [...new Set((Array.isArray(picked) ? picked : []).map((x) => String(x || '').trim().slice(0, 80)).filter(Boolean))].slice(0, 40) : [];
     if (sc === 'pick' && !ids.length) return 'invalid';
     const it = sc ? '' : String(item || '').trim(); // a whole-class / picked request names no single post
-    const fl = !sc && it ? [...new Set((Array.isArray(fileIds) ? fileIds : []).map((x) => String(x || '').trim().slice(0, 80)).filter(Boolean))].slice(0, 6) : [];
-    const lv = LEVELS.includes(level) && level !== 'same' ? level : ''; // 'same' is what the writer does without being told
-    const ans = answers === false ? false : undefined;                    // the answer key is included unless it is switched off
     const txt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 400);
     const sig = sc === 'pick' ? idsKey(ids) : '';
-    const key = sc ? [nc, k, sc, sig, lv].join('|') : [nc, k, it, idsKey(fl), lv].join('|');
+    const key = sc ? [nc, k, sc, sig].join('|') : [nc, k, it].join('|');
     const have = r.studyReq[key];
-    const queued = r.outbox.some((o) => o.t === 'study' && niceCourse(o.course) === nc && o.kind === k && (o.item || '') === it && (o.scope || '') === sc && (o.scope !== 'pick' || idsKey(o.items) === sig) && idsKey(o.files) === idsKey(fl) && (o.level || '') === lv);
+    const queued = r.outbox.some((o) => o.t === 'study' && niceCourse(o.course) === nc && o.kind === k && (o.item || '') === it && (o.scope || '') === sc && (o.scope !== 'pick' || idsKey(o.items) === sig));
     if (queued || (have && Date.now() - have.at < studyWait(have) && !studyArrived(have, r.study))) return 'duplicate'; // do not ask twice for what is still being made
     // The PC finds a class by the name Classroom gives it, which is what the class list it publishes holds (r.remote.classes); the short name is the fallback.
     const named = ((r.remote && r.remote.classes) || []).find((x) => x && x.name && niceCourse(x.name) === nc);
-    const op = sendOp({ t: 'study', course: named ? String(named.name) : c, kind: k, n: num, item: it, note: txt, ...(sc ? { scope: sc, items: ids } : {}), ...(fl.length ? { files: fl } : {}), ...(lv ? { level: lv } : {}), ...(ans === false ? { answers: false } : {}) });
+    const op = sendOp({ t: 'study', course: named ? String(named.name) : c, kind: k, n: num, item: it, note: txt, ...(sc ? { scope: sc, items: ids } : {}) });
     const base = r.study.filter((s) => niceCourse(s.course) === nc).reduce((m, s) => Math.max(m, sheetStamp(s)), 0); // the sheet that answers this is newer than all of these
-    setStudyReq((cur) => ({ ...cur, [key]: { key, course: nc, kind: k, n: num, item: it, note: txt, at: Date.now(), op, base, ...(sc ? { scope: sc, ids, nItems: sc === 'pick' ? ids.length : 0 } : {}), ...(fl.length ? { files: fl, nFiles: fl.length } : {}), ...(lv ? { level: lv } : {}) } }));
-    hot(sc || LONG_KINDS_E.includes(k) ? 12 * 60 * 1000 : 6 * 60 * 1000); // a big sheet takes longer: keep looking for it for longer
+    setStudyReq((cur) => ({ ...cur, [key]: { key, course: nc, kind: k, n: num, item: it, note: txt, at: Date.now(), op, base, ...(sc ? { scope: sc, ids, nItems: sc === 'pick' ? ids.length : 0 } : {}) } }));
+    hot(sc ? 12 * 60 * 1000 : 6 * 60 * 1000); // a big sheet takes longer: keep looking for it for longer
     return 'queued';
   }, [sendOp]); // eslint-disable-line react-hooks/exhaustive-deps
   /** "Dismiss" on a card that says "Still working": forget the request (it can be asked for again). */

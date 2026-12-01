@@ -1,10 +1,9 @@
 // The top bars of the phone / iPad app: a 64 point row with a round icon button on each side. Home has the "Google Classroom" wordmark, a
 // class page has its name (left, centred or none, depending on the tab), Notifications has a tinted bar with a close button. Every bar
 // is a plain View, so a screen draws its own (the shell only draws one for the pages that do not).
-import React, { useContext } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppCtx } from './ctx';
 import { Text } from './fonts';
 import { T, avatarColor } from './theme';
 import { MIcon } from './ui';
@@ -21,25 +20,13 @@ export function BarBtn({ mi, onPress, label, color = T.ink, size = 24, style }) 
   );
 }
 
-/**
- * The ☰ on the left of a bar. When the sidebar is permanent (an iPad in landscape) the sidebar has its own ☰ at the top, so a bar drops this one
- * (see Bar) and its title lines up with the page instead.
- */
-export function MenuBtn({ onPress }) {
-  const e = useContext(AppCtx);
-  if (e.wide) return null;
-  return <BarBtn mi="menu" label="Open the menu" onPress={onPress || e.openDrawer} />;
-}
-
 /** The bar itself. `tint` fills it (Notifications); `bleed` lets the tint run up under the status bar too. */
 export function Bar({ left, right, children, tint, bleed, style }) {
   const insets = useSafeAreaInsets();
-  const e = useContext(AppCtx);
   const up = bleed ? insets.top : 0;
-  const lead = e.wide && left && left.type === MenuBtn ? null : left; // a permanent sidebar replaces the bar's own menu button
   return (
     <View style={[s.bar, tint && { backgroundColor: tint }, bleed && { marginTop: -up, paddingTop: up, height: BAR_H + up }, style]}>
-      <View style={[s.side, !lead && s.sideNone]}>{lead}</View>
+      <View style={s.side}>{left}</View>
       <View style={s.mid}>{children}</View>
       <View style={[s.side, s.right]}>{right}</View>
     </View>
@@ -80,7 +67,6 @@ export function BarTitle({ children, sub, center, size = 18 }) {
 const s = StyleSheet.create({
   bar: { height: BAR_H, flexDirection: 'row', alignItems: 'center', backgroundColor: T.bg, paddingHorizontal: 4 },
   side: { flexDirection: 'row', alignItems: 'center', minWidth: 48 },
-  sideNone: { minWidth: 20 },
   right: { justifyContent: 'flex-end', paddingRight: 4 },
   mid: { flex: 1, minWidth: 0, justifyContent: 'center' },
   btn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },

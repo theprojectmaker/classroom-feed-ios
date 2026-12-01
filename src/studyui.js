@@ -58,15 +58,14 @@ export function DText({ text, fallback = false, style, children, comic, ...rest 
   return <Text {...rest} {...webDir(d)} style={[style, d, fam]}>{children}</Text>;
 }
 
-/** "Formulas to know": a quick reference of the formulas and rules the sheet uses (sheet.formulas = [{ n: name, f: formula }]): a heading with a hairline, then plain rows. */
+/** The "Formulas to know" box: a quick reference of the formulas and rules the sheet uses (sheet.formulas = [{ n: name, f: formula }]). */
 export function FormulaBox({ formulas, title = 'Formulas to know', style }) {
   if (!formulas || !formulas.length) return null;
   return (
     <View style={[fb.box, style]}>
-      <Text style={fb.title}>{title}</Text>
-      <View style={fb.rule} />
+      <View style={fb.head}><MIcon n="function-variant" s={22} c={T.brandOn} /><Text style={fb.title}>{title}</Text></View>
       {formulas.map((x, i) => (
-        <View key={i} style={[fb.row, i < formulas.length - 1 && fb.rowLine]}>
+        <View key={i} style={[fb.row, i > 0 && fb.rowLine]}>
           {!!x.n && <DText style={fb.name}>{x.n}</DText>}
           {!!x.f && <DText selectable style={fb.formula}>{x.f}</DText>}
         </View>
@@ -287,11 +286,11 @@ const ch = StyleSheet.create({
   choiceTxt: { fontSize: 17, lineHeight: 24, color: T.ink },
 });
 const fb = StyleSheet.create({
-  box: { marginTop: 28 },
-  title: { fontSize: 18, lineHeight: 24, fontWeight: '400', color: T.ink, paddingBottom: 6 },
-  rule: { height: 1, backgroundColor: T.line },
-  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 16, rowGap: 2, paddingVertical: 10 },
-  rowLine: { borderBottomWidth: 1, borderBottomColor: T.line },
-  name: { fontSize: 15, fontWeight: '500', color: T.sub, minWidth: 140 },
+  box: { backgroundColor: T.brandSoft, borderRadius: 20, padding: 18, marginTop: 16 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
+  title: { fontSize: 18, color: T.brandOn },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 2, paddingVertical: 9 },
+  rowLine: { borderTopWidth: 1, borderTopColor: '#FFFFFF99' },
+  name: { fontSize: 15, fontWeight: '700', color: T.brandOn, minWidth: 110 },
   formula: { flex: 1, minWidth: 180, fontSize: 18, lineHeight: 26, color: T.ink },
 });

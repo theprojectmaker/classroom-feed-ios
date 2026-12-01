@@ -1,15 +1,14 @@
-// The side menu. On an iPad in landscape (window >= 1024 wide) it is a PERMANENT sidebar beside the page (288 wide, shrinking to a 76 wide rail of icons
-// when the menu button is pressed: the class badges stay as a quick class switcher); everywhere else (phone, iPad portrait, Split View) it is a pop-over
-// that slides in over a dimmed page, can be dragged shut, and can be pulled out by swiping in from the left edge — as in the phone / iPad Classroom app.
-// It starts with the "Google Classroom" wordmark, then Classes, Calendar, Notifications (with the number of unread ones) and Study, then the "Enrolled"
-// heading with To-do and every class (a round badge in the class's colours, its name and its section); Search / Settings stay at the bottom.
+// The side menu, as in the phone / iPad app: ALWAYS a pop-over (also on an iPad in landscape) that slides in over a dimmed page, can be
+// dragged shut, and can be pulled out by swiping in from the left edge. It starts with the "Google Classroom" wordmark, then Classes,
+// Calendar, Notifications (with the number of unread ones) and Study, then the "Enrolled" heading with To-do and every class (a round
+// badge in the class's colours, its name and its section), and Search / Settings stay at the bottom, always in reach.
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCtx } from './ctx';
-import { RAIL, SIDEBAR, T, classTone, shadow } from './theme';
+import { T, classTone, shadow } from './theme';
 import { MIcon, Text } from './ui';
-import { BarBtn, Wordmark } from './bars';
+import { Wordmark } from './bars';
 import { fullName } from './banner';
 import { classSection, useClassList } from './classes';
 import { unseenCount, useProg } from './study';
@@ -19,25 +18,24 @@ const EASE = Easing.bezier(0.2, 0, 0, 1); // Material's "emphasized decelerate"
 const letterOf = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
 
 /* ---------- one row ---------- */
-function Row({ icon, iconOn, label, sub, on, badge, onPress, circle, op = 1, rail, dense }) {
+function Row({ icon, iconOn, label, sub, on, badge, onPress, circle }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={sub ? `${label}, ${sub}` : label} accessibilityState={{ selected: !!on }}
-      style={({ pressed, hovered }) => [st.row, dense && st.rowDense, on && st.rowOn, !on && (pressed || hovered) && st.rowHover]}>
+      style={({ pressed, hovered }) => [st.row, on && st.rowOn, !on && (pressed || hovered) && st.rowHover]}>
       {circle
         ? <View style={[st.circle, { backgroundColor: circle.bg }]}><Text style={[st.circleTxt, { color: circle.fg }]}>{circle.letter}</Text></View>
         : <MIcon n={on ? iconOn || icon : icon} s={24} c={on ? T.brandContainerOn : T.sub} />}
-      {rail && badge > 0 && <View style={st.dot} />}
-      <Animated.View style={[st.labels, { opacity: op }]}>
+      <View style={st.labels}>
         <Text style={[st.label, on && st.labelOn, !!sub && st.labelSm]} numberOfLines={1}>{label}</Text>
         {!!sub && <Text style={[st.sub, on && { color: T.brandContainerOn }]} numberOfLines={1}>{sub}</Text>}
-      </Animated.View>
-      {badge > 0 && <Animated.Text style={[st.badge, on && { color: T.brandContainerOn }, { opacity: op }]}>{badge > 99 ? '99+' : badge}</Animated.Text>}
+      </View>
+      {badge > 0 && <Text style={[st.badge, on && { color: T.brandContainerOn }]}>{badge > 99 ? '99+' : badge}</Text>}
     </Pressable>
   );
 }
 
 /* ---------- the list ---------- */
-function MenuList({ active, missing, onGo, onClass, onFind, onToggle, top = 0, rail = false, op = 1, dense = false }) {
+function MenuList({ active, missing, onGo, onClass, onFind, top = 0 }) {
   const e = useContext(AppCtx);
   const insets = useSafeAreaInsets();
   const classes = useClassList(e.items);
@@ -60,28 +58,19 @@ function MenuList({ active, missing, onGo, onClass, onFind, onToggle, top = 0, r
       <ScrollView ref={scroller} showsVerticalScrollIndicator={false} scrollEventThrottle={64}
         onScroll={(ev) => { view.current.y = ev.nativeEvent.contentOffset.y; }} onLayout={(ev) => { view.current.h = ev.nativeEvent.layout.height; }}
         contentContainerStyle={{ paddingTop: top, paddingBottom: 8 }}>
-        {onToggle
-          ? (
-            <View style={st.headRow}>
-              <BarBtn mi="menu" label={rail ? 'Open the menu' : 'Shrink the menu'} onPress={onToggle} />
-              <Animated.View style={{ flex: 1, minWidth: 0, opacity: op }}>{!rail && <Wordmark size={21} colored />}</Animated.View>
-            </View>
-          )
-          : <View style={st.head}><Wordmark size={21} colored /></View>}
+        <View style={st.head}><Wordmark size={21} colored /></View>
         <View style={st.pad}>
-          <Row dense={dense} rail={rail} op={op}icon="home-outline" iconOn="home" label="Classes" on={active === 'classes'} onPress={() => onGo('classes')} />
-          <Row dense={dense} rail={rail} op={op}icon="calendar-blank-outline" iconOn="calendar-blank" label="Calendar" on={active === 'calendar'} onPress={() => onGo('calendar')} />
-          <Row dense={dense} rail={rail} op={op}icon="bell-outline" iconOn="bell" label="Notifications" on={active === 'notifs'} badge={unread} onPress={() => onGo('notifs')} />
-          <Row dense={dense} rail={rail} op={op}icon="book-open-page-variant-outline" iconOn="book-open-page-variant" label="Study" on={active === 'study'} badge={fresh} onPress={() => onGo('study')} />
-          {rail
-            ? <View style={st.railRule} />
-            : <Animated.View style={[st.plainHead, { opacity: op }]}><Text style={st.plainHeadTxt}>Enrolled</Text></Animated.View>}
-          <Row dense={dense} rail={rail} op={op}icon="text-box-check-outline" label="To-do" on={active === 'todo'} badge={missing} onPress={() => onGo('todo')} />
+          <Row icon="home-outline" iconOn="home" label="Classes" on={active === 'classes'} onPress={() => onGo('classes')} />
+          <Row icon="calendar-blank-outline" iconOn="calendar-blank" label="Calendar" on={active === 'calendar'} onPress={() => onGo('calendar')} />
+          <Row icon="bell-outline" iconOn="bell" label="Notifications" on={active === 'notifs'} badge={unread} onPress={() => onGo('notifs')} />
+          <Row icon="book-open-page-variant-outline" iconOn="book-open-page-variant" label="Study" on={active === 'study'} badge={fresh} onPress={() => onGo('study')} />
+          <View style={st.plainHead}><Text style={st.plainHeadTxt}>Enrolled</Text></View>
+          <Row icon="text-box-check-outline" label="To-do" on={active === 'todo'} badge={missing} onPress={() => onGo('todo')} />
           {classes.map((c) => {
             const tone = classTone(c.name);
             return (
               <View key={c.name} onLayout={(ev) => { ys.current[c.name] = ev.nativeEvent.layout.y; }}>
-                <Row dense={dense} rail={rail} op={op}circle={{ bg: tone.bg, fg: tone.fg, letter: letterOf(c.name) }} label={fullName(c.name)} sub={classSection(c.name)} on={active === 'class:' + c.name} onPress={() => onClass(c.name)} />
+                <Row circle={{ bg: tone.bg, fg: tone.fg, letter: letterOf(c.name) }} label={fullName(c.name)} sub={classSection(c.name)} on={active === 'class:' + c.name} onPress={() => onClass(c.name)} />
               </View>
             );
           })}
@@ -89,23 +78,14 @@ function MenuList({ active, missing, onGo, onClass, onFind, onToggle, top = 0, r
       </ScrollView>
       {/* always in reach, however long the class list is */}
       <View style={[st.pad, { paddingTop: 8, borderTopWidth: 1, borderTopColor: T.hair, paddingBottom: 12 + Math.max(0, insets.bottom - 8) }]}>
-        <Row dense={dense} rail={rail} op={op}icon="magnify" label="Search" on={active === 'find'} onPress={onFind} />
-        <Row dense={dense} rail={rail} op={op}icon="cog-outline" iconOn="cog" label="Settings" on={active === 'more'} onPress={() => onGo('more')} />
+        <Row icon="magnify" label="Search" on={active === 'find'} onPress={onFind} />
+        <Row icon="cog-outline" iconOn="cog" label="Settings" on={active === 'more'} onPress={() => onGo('more')} />
       </View>
     </View>
   );
 }
 
-/* ---------- the permanent sidebar (iPad in landscape) ---------- */
-export function Sidebar({ open, top = 0, ...menu }) {
-  const w = useRef(new Animated.Value(open ? SIDEBAR : RAIL)).current;
-  const op = useMemo(() => w.interpolate({ inputRange: [RAIL, RAIL + 70, SIDEBAR], outputRange: [0, 0, 1], extrapolate: 'clamp' }), [w]);
-  useEffect(() => { Animated.timing(w, { toValue: open ? SIDEBAR : RAIL, duration: 240, easing: EASE, useNativeDriver: false }).start(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  // dense: 44 point rows (the pop-over keeps 48) so an iPad in landscape shows eight classes without scrolling
-  return <Animated.View style={[st.side, { width: w }]}><MenuList top={top} rail={!open} op={op} dense {...menu} /></Animated.View>;
-}
-
-/* ---------- the pop-over (phone, iPad portrait, Split View) ---------- */
+/* ---------- the pop-over ---------- */
 /**
  * State and gestures of the pop-over. `p` goes 0 (shut) … 1 (open); dragging it follows the finger, letting go finishes the move.
  * edgeHandlers: put on the page — a swipe in from the left edge pulls the menu out. drawerHandlers: on the pop-over — drag left to close.
@@ -157,15 +137,10 @@ export function ModalDrawer({ drawer, width, ...menu }) {
 }
 
 const st = StyleSheet.create({
-  side: { backgroundColor: T.side, overflow: 'hidden' },
   modal: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#fff', borderTopRightRadius: 16, borderBottomRightRadius: 16, overflow: 'hidden' },
-  head: { height: 64, justifyContent: 'center', paddingLeft: 22, overflow: 'hidden' },
-  headRow: { height: 64, flexDirection: 'row', alignItems: 'center', paddingLeft: 14, gap: 6, overflow: 'hidden' },
+  head: { height: 64, justifyContent: 'center', paddingLeft: 22 },
   pad: { paddingHorizontal: 10 },
-  row: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 14, gap: 18, overflow: 'hidden' },
-  rowDense: { height: 44, borderRadius: 22 },
-  dot: { position: 'absolute', top: 9, left: 36, width: 10, height: 10, borderRadius: 5, backgroundColor: T.red, borderWidth: 1.5, borderColor: T.side },
-  railRule: { height: 1, backgroundColor: T.hair, marginVertical: 10, marginHorizontal: 14 },
+  row: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingRight: 14, gap: 18, overflow: 'hidden' },
   rowOn: { backgroundColor: T.pill },
   rowHover: { backgroundColor: '#1F1F1F14' },
   circle: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
@@ -176,6 +151,6 @@ const st = StyleSheet.create({
   labelOn: { color: T.brandContainerOn },
   sub: { fontSize: 11.5, color: T.sub, lineHeight: 14 },
   badge: { fontSize: 13.5, fontWeight: '500', color: T.sub },
-  plainHead: { height: 44, justifyContent: 'flex-end', paddingBottom: 6, paddingLeft: 14, overflow: 'hidden' },
+  plainHead: { height: 44, justifyContent: 'flex-end', paddingBottom: 6, paddingLeft: 14 },
   plainHeadTxt: { fontSize: 13.5, fontWeight: '700', color: T.sub },
 });

@@ -7,7 +7,7 @@ import { niceCourse } from './util';
 export const T = {
   // The phone/iPad app's own surfaces (measured from a screen recording of it): page #FDFDFD, the bottom bar and the notification header
   // #E4E9F4, stream post cards #EDF1F7, the selected pill / chip #B9E2FF, the round + button #D3E3FD with a #041E49 plus.
-  bg: '#FDFDFD', side: '#F1F4FA', nav: '#E4E9F4', post: '#EDF1F7', pill: '#B9E2FF', fab: '#D3E3FD', fabOn: '#041E49',
+  bg: '#FDFDFD', nav: '#E4E9F4', post: '#EDF1F7', pill: '#B9E2FF', fab: '#D3E3FD', fabOn: '#041E49',
   card: '#FFFFFF', tonal: '#F0F4F9', tonal2: '#E9EEF6',
   ink: '#1F1F1F', text: '#1F1F1F', sub: '#444746', faint: '#747775', disabled: '#1F1F1F61',
   line: '#DADCE0', hair: '#E3E3E3', soft: '#F0F4F9', fill: '#1F1F1F14',
@@ -75,7 +75,7 @@ export const avatarColor = (name) => AVATARS[hash(String(name || '')) % AVATARS.
 export const hair = StyleSheet.hairlineWidth;
 // Classroom's own breakpoints (measured on the real site): from ~1040 px up the menu is a permanent sidebar (300 wide, open to begin
 // with, shrinking to a 76 wide icon rail when you press ☰); below that it is a pop-over (304 wide) over a dimmed page.
-export const WIDE = 1024;   // an iPad in landscape and up: the menu is a permanent sidebar there (a pop-over below this, as in the phone / iPad Classroom app)
-export const SIDEBAR = 288; // the open sidebar
+export const WIDE = 100000; // the phone/iPad app never has a permanent sidebar (the menu is always a pop-over); this used to be 1040 (the website's layout)
+export const SIDEBAR = 300; // the open sidebar
 export const RAIL = 76;     // the sidebar shrunk to icons
 export const BAR_BREAK = 700; // from here up the top bar carries the Classroom logo and the "Classroom › class" breadcrumb
