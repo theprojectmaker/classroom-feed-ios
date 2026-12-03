@@ -22,6 +22,7 @@ import { AttachPicker, ItemScreen, Preview } from './src/screens/Item';
 import { ConnectionScreen, MoreScreen, Notice, UpdateStrip, WhatsNew } from './src/screens/More';
 import { AddModal } from './src/extra';
 import { importZipFile } from './src/ziplib';
+import { sheetName, useMeta } from './src/study';
 
 /**
  * Over-the-air updates: newer app code is fetched when the app opens AND every time it comes back to the front
@@ -73,6 +74,7 @@ function Main() {
   const engine = useEngine({ onOpenItem: (id) => setStack([{ t: String(id).startsWith('study-') ? 'sheet' : 'item', id }]) }); // tapping a notification opens that post (or study sheet)
   const eng = useRef(engine); eng.current = engine;
   const ota = useOta();
+  const studyMeta = useMeta(); // the names you gave your study sheets (the bar shows them)
   const goTab = useCallback((k, seg) => { setStack([]); setTab(k); drRef.current.close(); if (seg) setTodoSeg(seg); }, []);
   const pop = useCallback(() => setStack((x) => x.slice(0, -1)), []);
 
@@ -136,7 +138,7 @@ function Main() {
       if (top.t === 'item') { title = niceCourse(curClass); sub = classLine(engine.remote, engine.items, curClass); }
       else if (top.t === 'find') title = 'Search';
       else if (top.t === 'conn') title = 'Connection';
-      else if (top.t === 'sheet') { const sh = engine.study.find((i) => i.id === top.id); title = sh ? sh.title : 'Study sheet'; sub = sh ? niceCourse(sh.course) : ''; }
+      else if (top.t === 'sheet') { const sh = engine.study.find((i) => i.id === top.id); title = sh ? sheetName(studyMeta, sh, sh.title) : 'Study sheet'; sub = sh ? niceCourse(sh.course) : ''; }
       else if (top.t === 'builder') title = 'Make a review sheet';
       bar = <Bar left={<BarBtn mi="arrow-left" label="Back" onPress={pop} />} right={chip}><BarTitle sub={sub} size={17}>{title}</BarTitle></Bar>;
     } else bar = <Bar left={<BarBtn mi="menu" label="Open the menu" onPress={ctx.openDrawer} />} right={chip}><BarTitle>{TAB_TITLE[tab] || ''}</BarTitle></Bar>;

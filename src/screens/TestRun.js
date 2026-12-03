@@ -6,7 +6,7 @@ import React, { useContext, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { T } from '../theme';
 import { Btn, MIcon, Progress, Text } from '../ui';
-import { Choice, DText, LookCtx, Para, QFig, tick, webDir } from '../studyui';
+import { AnswerBody, Choice, DText, LookCtx, Para, QFig, QParts, isBigQuestion, tick, webDir } from '../studyui';
 import { TYPE_LABEL, answerOf, dirStyle, setSheetProg } from '../study';
 
 const BIG = { height: 48, borderRadius: 24 };
@@ -65,6 +65,7 @@ export function TestRun({ item, sheet, room, onRedo, onDone }) {
           </View>
           <DText selectable fallback={rtl} style={[s.qText, look.comic && { fontSize: 20, lineHeight: 31 }]}>{q.q}</DText>
           {!!q.fig && <View style={{ marginTop: 14 }}><QFig fig={q.fig} width={figW} comic={look.comic} /></View>}
+          {q.type === 'parts' && <QParts parts={q.parts} rtl={rtl} size={look.comic ? 18 : 17} figW={figW} comic={look.comic} />}
           {q.type === 'mc' && (
             <View style={{ gap: 10, marginTop: 18 }}>
               {q.choices.map((c, i) => <Choice key={i} letter={String.fromCharCode(65 + i)} text={c} rtl={rtl} state={a.pick === i ? 'picked' : 'idle'} onPress={() => { tick('tap'); put({ pick: i }); }} />)}
@@ -77,8 +78,8 @@ export function TestRun({ item, sheet, room, onRedo, onDone }) {
           )}
           {q.type !== 'mc' && q.type !== 'tf' && (
             <TextInput value={a.text || ''} onChangeText={(t) => put({ text: t })} multiline placeholderTextColor={T.faint} textAlignVertical="top"
-              placeholder={q.type === 'graph' ? 'Sketch it on paper, then write what you drew (optional)' : q.type === 'solve' ? 'Show your work here (optional), or on paper' : 'Type your answer (optional), or just think it through'}
-              style={[s.input, dirStyle(a.text || '', rtl)]} {...webDir(dirStyle(a.text || '', rtl))} />
+              placeholder={q.type === 'graph' ? 'Sketch it on paper, then write what you drew (optional)' : q.type === 'solve' ? 'Show your work here (optional), or on paper' : q.type === 'parts' ? 'Work through the parts here (optional), or on paper' : q.type === 'extended' ? 'Write your answer here (optional), or on paper' : 'Type your answer (optional), or just think it through'}
+              style={[s.input, q.type === 'extended' && s.inputBig, dirStyle(a.text || '', rtl)]} {...webDir(dirStyle(a.text || '', rtl))} />
           )}
         </View>
         <View style={s.navRow}>
@@ -116,12 +117,15 @@ export function TestRun({ item, sheet, room, onRedo, onDone }) {
             </View>
             <DText selectable fallback={rtl} style={[s.revQ, look.comic && { fontSize: 18, lineHeight: 27 }]}>{q.q}</DText>
             {!!q.fig && <View style={{ marginTop: 10 }}><QFig fig={q.fig} width={Math.min(figW, room - 66)} comic={look.comic} /></View>}
+            {q.type === 'parts' && <QParts parts={q.parts} rtl={rtl} size={look.comic ? 17 : 16} figW={Math.min(figW, room - 66)} comic={look.comic} />}
             <Text style={s.lbl}>Your answer</Text>
             <DText selectable fallback={rtl} style={[s.mine, !shownPick && { color: T.faint }]}>{shownPick || 'No answer'}</DText>
-            <Text style={s.lbl}>Answer</Text>
-            <Para text={q.a || 'No model answer on this sheet.'} size={16} rtl={rtl} />
-            {!!q.afig && <View style={{ marginTop: 10 }}><QFig fig={q.afig} width={Math.min(figW, room - 66)} comic={look.comic} /></View>}
-            {!!q.why && (<><Text style={s.lbl}>{sheet.v >= 2 && q.type === 'solve' ? 'Worked solution' : 'Why'}</Text><Para text={q.why} size={14.5} color={T.sub} /></>)}
+            {isBigQuestion(q) ? <View style={{ marginTop: 12 }}><AnswerBody q={q} size={16} rtl={rtl} figW={Math.min(figW, room - 66)} comic={look.comic} /></View> : (<>
+              <Text style={s.lbl}>Answer</Text>
+              <Para text={q.a || 'No model answer on this sheet.'} size={16} rtl={rtl} />
+              {!!q.afig && <View style={{ marginTop: 10 }}><QFig fig={q.afig} width={Math.min(figW, room - 66)} comic={look.comic} /></View>}
+              {!!q.why && (<><Text style={s.lbl}>{sheet.v >= 2 && q.type === 'solve' ? 'Worked solution' : 'Why'}</Text><Para text={q.why} size={14.5} color={T.sub} /></>)}
+            </>)}
             {!au && (
               <View style={s.markRow}>
                 <Btn kind={marks[q.n] === false ? 'danger' : 'gray'} small mi="close" label="Missed it" onPress={() => mark(q, false)} style={{ flex: 1 }} />
@@ -151,6 +155,7 @@ const s = StyleSheet.create({
   qType: { fontSize: 12, fontWeight: '500', color: T.brandOn, backgroundColor: T.brandSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, overflow: 'hidden' },
   qText: { fontSize: 21, lineHeight: 30, color: T.ink },
   tfRow: { flexDirection: 'row', gap: 12, marginTop: 18 },
+  inputBig: { minHeight: 200, maxHeight: 360 }, // an extended response: room to write
   input: { minHeight: 110, maxHeight: 280, marginTop: 18, borderRadius: 12, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12, fontSize: 17, lineHeight: 24, color: T.ink, fontFamily: 'GoogleSans_400Regular', outlineStyle: 'none' },
   navRow: { flexDirection: 'row', gap: 12, marginTop: 18 },
   score: { alignItems: 'center', backgroundColor: T.tonal2, borderRadius: 24, padding: 24, marginTop: 8, gap: 4 },

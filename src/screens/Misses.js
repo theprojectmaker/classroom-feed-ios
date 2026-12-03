@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T, classTone } from '../theme';
 import { Btn, IconBtn, MIcon, Progress, Text, niceCourse } from '../ui';
 import { useComicFont } from '../fonts';
-import { Choice, DText, LookCtx, Para, QFig, tick } from '../studyui';
+import { AnswerBody, Choice, DText, LookCtx, Para, QFig, QParts, isBigQuestion, tick } from '../studyui';
 import { TYPE_LABEL, answerOf, parseSheet, progOf, setSheetProg, sheetFont, useProg } from '../study';
 
 const BIG = { height: 48, borderRadius: 24 };
@@ -97,6 +97,7 @@ function Deck({ cards, onClose }) {
             </View>
             <DText selectable fallback={rtl} style={[s.qText, look.comic && { fontSize: 20, lineHeight: 31 }]}>{q.q}</DText>
             {!!q.fig && <View style={{ marginTop: 14 }}><QFig fig={q.fig} width={figW} comic={look.comic} /></View>}
+            {q.type === 'parts' && <QParts parts={q.parts} rtl={rtl} size={look.comic ? 18 : 17} figW={figW} comic={look.comic} />}
             {q.type === 'mc' && (
               <View style={{ gap: 10, marginTop: 18 }}>
                 {q.choices.map((c, i) => <Choice key={i} letter={String.fromCharCode(65 + i)} text={c} rtl={rtl} state={stateOf(i, !!ans && ans.kind === 'mc' && i === ans.index)} disabled={marked || !auto} onPress={() => choose(i)} />)}
@@ -111,10 +112,12 @@ function Deck({ cards, onClose }) {
             {(shown || marked) && (
               <View style={[s.ans, marked && auto && (verdict ? s.ansOk : s.ansBad)]}>
                 {marked && auto && <View style={s.verdict}><MIcon n={verdict ? 'check-circle' : 'close-circle'} s={22} c={verdict ? T.green : T.red} /><Text style={[s.verdictTxt, { color: verdict ? T.green : T.red }]}>{verdict ? 'Fixed: you know it now' : 'Not yet'}</Text></View>}
-                <Text style={s.ansL}>Answer</Text>
-                <Para text={q.a || 'No model answer on this sheet.'} size={17} rtl={rtl} />
-                {!!q.afig && <View style={{ marginTop: 12 }}><QFig fig={q.afig} width={figW} comic={look.comic} /></View>}
-                {!!q.why && (<><Text style={[s.ansL, { marginTop: 14 }]}>Why</Text><Para text={q.why} size={15} color={T.sub} /></>)}
+                {isBigQuestion(q) ? <AnswerBody q={q} size={17} rtl={rtl} figW={figW} comic={look.comic} /> : (<>
+                  <Text style={s.ansL}>Answer</Text>
+                  <Para text={q.a || 'No model answer on this sheet.'} size={17} rtl={rtl} />
+                  {!!q.afig && <View style={{ marginTop: 12 }}><QFig fig={q.afig} width={figW} comic={look.comic} /></View>}
+                  {!!q.why && (<><Text style={[s.ansL, { marginTop: 14 }]}>Why</Text><Para text={q.why} size={15} color={T.sub} /></>)}
+                </>)}
               </View>
             )}
           </View>

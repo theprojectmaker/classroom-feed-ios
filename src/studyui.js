@@ -127,6 +127,64 @@ export function Para({ text, size = 16, color = T.ink, rtl = false, gap = 8, sty
   );
 }
 
+/* ---------- questions with parts, and extended responses ---------- */
+/** The parts of a multi-part question under its stem: (a) text, (b) text … each with its own picture when it has one. */
+export function QParts({ parts, rtl = false, size = 17, figW = 300, comic }) {
+  if (!parts || !parts.length) return null;
+  const lh = Math.round(size * 1.5);
+  return (
+    <View style={pt.list}>
+      {parts.map((p, i) => (
+        <View key={i} style={[pt.row, dirStyle(p.q, rtl).writingDirection === 'rtl' && { flexDirection: 'row-reverse' }]}>
+          <Text style={[pt.lab, { fontSize: size, lineHeight: lh }]}>({p.l})</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DText selectable fallback={rtl} style={{ fontSize: size, lineHeight: lh, color: T.ink }}>{p.q}</DText>
+            {!!p.fig && <View style={{ marginTop: 10 }}><QFig fig={p.fig} width={figW} comic={comic} /></View>}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+/**
+ * What the answer reveal of a multi-part or extended-response question holds (the screens put it inside their own answer box). Parts: each part's answer and worked
+ * solution, then the result and the approach of the whole question. Extended response: the model answer, then the scoring guide (what a full-mark answer contains).
+ */
+export function AnswerBody({ q, size = 16, rtl = false, figW = 300, comic }) {
+  const small = Math.max(13, size - 2);
+  if (q.type === 'extended') {
+    return (
+      <View>
+        <Text style={pt.ansL}>Model answer</Text>
+        <Para text={q.a || 'No model answer on this sheet.'} size={size} rtl={rtl} />
+        {!!q.afig && <View style={{ marginTop: 12 }}><QFig fig={q.afig} width={figW} comic={comic} /></View>}
+        {!!q.why && (<><Text style={[pt.ansL, { marginTop: 14 }]}>Scoring guide</Text><Para text={q.why} size={small} color={T.sub} rtl={rtl} /></>)}
+      </View>
+    );
+  }
+  return (
+    <View>
+      {(q.parts || []).map((p, i) => (
+        <View key={i} style={i ? pt.ansPart : null}>
+          <Text style={pt.ansL}>({p.l}) Answer</Text>
+          <Para text={p.a || 'No model answer for this part.'} size={size} rtl={rtl} />
+          {!!p.afig && <View style={{ marginTop: 10 }}><QFig fig={p.afig} width={figW} comic={comic} /></View>}
+          {!!p.why && (<><Text style={[pt.ansL, { marginTop: 10 }]}>Worked solution</Text><Para text={p.why} size={small} color={T.sub} rtl={rtl} /></>)}
+        </View>
+      ))}
+      {(!!q.a || !!q.why) && (
+        <View style={pt.ansPart}>
+          {!!q.a && (<><Text style={pt.ansL}>Result</Text><Para text={q.a} size={size} rtl={rtl} /></>)}
+          {!!q.why && (<><Text style={[pt.ansL, !!q.a && { marginTop: 10 }]}>Approach</Text><Para text={q.why} size={small} color={T.sub} rtl={rtl} /></>)}
+        </View>
+      )}
+      {!!q.afig && <View style={{ marginTop: 12 }}><QFig fig={q.afig} width={figW} comic={comic} /></View>}
+    </View>
+  );
+}
+/** True for the two kinds of question that are never marked for you: the reveal is AnswerBody and you say how it went. */
+export const isBigQuestion = (q) => !!q && (q.type === 'parts' || q.type === 'extended');
+
 /* ---------- a pop-up ---------- */
 /** The white rounded pop-up the app uses (like the "N new" sheet): title, a line under it, content that scrolls, and a row of buttons. */
 export function Dialog({ title, sub, onClose, busy, children, actions }) {
@@ -278,6 +336,13 @@ const d = StyleSheet.create({
   stripRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: T.tonal },
   stripRowTitle: { fontSize: 14, fontWeight: '500', color: T.ink, lineHeight: 20 },
   stripRowSub: { fontSize: 12, color: T.sub, marginTop: 1 },
+});
+const pt = StyleSheet.create({
+  list: { marginTop: 14, gap: 12 },
+  row: { flexDirection: 'row', gap: 10 },
+  lab: { fontWeight: '500', color: T.sub, minWidth: 26 },
+  ansPart: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#FFFFFF99' },
+  ansL: { fontSize: 12, fontWeight: '700', color: T.sub, letterSpacing: 0.4, textTransform: 'uppercase', marginBottom: 4 },
 });
 const ch = StyleSheet.create({
   choice: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1 },

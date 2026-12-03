@@ -11,8 +11,9 @@ import { Btn, Chip, Empty, IconBtn, MIcon, Text, niceCourse, useLayoutWidth, use
 import { Banner } from '../banner';
 import { teacherName, useClassList } from '../classes';
 import { connInfo } from '../conn';
+import { fmtBytes } from '../lib';
 import { isWork, monthKey, monthLabel, postedLabel, shortDue, workState } from '../util';
-import { studyEta } from '../study';
+import { DIFF_ANCHORS, DIFF_DEFAULT, diffCount, diffCountMax, diffLabel, diffLine, diffName, diffSlow, studyEta } from '../study';
 
 const BIG = { height: 48, borderRadius: 24 };
 const posted = (i) => i.posted_at || i.created_at || 0;
@@ -26,8 +27,16 @@ const KIND_CHOICES = [
   { k: 'reteach', mi: 'lightbulb-on-outline', title: 'Teach me, then quiz me', sub: 'Explains the ideas first, then questions to check you got them.' },
   { k: 'teacher', mi: 'calculator-variant-outline', title: 'Practice problems', sub: 'Worked problems from easy to hard, with hints. Best for math.', math: true },
 ];
+// What ONE assignment can become, with the files attached to it as the source: the same review questions, a study guide, a worksheet like the teacher's.
+const ITEM_KINDS = [
+  KIND_CHOICES[0],
+  { k: 'guide', mi: 'book-open-page-variant-outline', title: 'Study guide', sub: 'The teaching on clean pages, with the key terms and a short self-check.' },
+  { k: 'worksheet', mi: 'file-document-outline', title: 'Worksheet like this', sub: 'A printable worksheet with the same parts and kinds of questions, new content, and an answer key.' },
+];
+const ALL_KINDS = [...KIND_CHOICES, ...ITEM_KINDS.slice(1)];
+const MAKE_LABEL = { custom: 'Make review sheet', guide: 'Make study guide', worksheet: 'Make worksheet' };
 const COUNTS = [10, 20, 30, 50];
-const kindTitle = (k) => (KIND_CHOICES.find((x) => x.k === k) || KIND_CHOICES[0]).title;
+const kindTitle = (k) => (ALL_KINDS.find((x) => x.k === k) || KIND_CHOICES[0]).title;
 
 /** A round tick box: 'on', 'off' or 'some' (some of a group). */
 function Check({ state, size = 24 }) {
@@ -38,6 +47,70 @@ function Check({ state, size = 24 }) {
     </View>
   );
 }
+
+/** A Material switch (the rest of the app is Material): on = a blue track with a white knob, off = an outlined track with a small grey knob. */
+function Toggle({ value, onChange, label }) {
+  return (
+    <Pressable onPress={() => onChange(!value)} accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} hitSlop={8} style={[tg.track, value ? tg.on : tg.off]}>
+      <View style={[tg.knob, value ? tg.knobOn : tg.knobOff]} />
+    </Pressable>
+  );
+}
+const tg = StyleSheet.create({
+  track: { width: 52, height: 32, borderRadius: 16 },
+  on: { backgroundColor: T.brand },
+  off: { borderWidth: 2, borderColor: '#747775' },
+  knob: { position: 'absolute' },
+  knobOn: { width: 24, height: 24, borderRadius: 12, top: 4, right: 4, backgroundColor: '#fff' },
+  knobOff: { width: 16, height: 16, borderRadius: 8, top: 6, left: 4, backgroundColor: '#747775' },
+});
+
+/**
+ * How hard: a meter of 15 small segments filled up to the level, the level's name above ("Level 12 · Tough"), five landmarks under it that jump to a level
+ * (Baby 2, Easy 6, Normal 8, Hard 11, Impossible 15), minus and plus at the sides, and one line about what that level makes.
+ */
+function LevelMeter({ value, onChange }) {
+  const step = (d) => onChange(Math.max(1, Math.min(15, value + d)));
+  return (
+    <View style={mt.box} accessible={false}>
+      <Text style={mt.big} accessibilityRole="header">{diffLabel(value)}</Text>
+      <View style={mt.row} accessibilityRole="adjustable" accessibilityLabel="Difficulty" accessibilityValue={{ min: 1, max: 15, now: value, text: diffLabel(value) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(ev) => step(ev.nativeEvent.actionName === 'increment' ? 1 : -1)}>
+        <Pressable onPress={() => step(-1)} disabled={value <= 1} accessibilityRole="button" accessibilityLabel="Easier by one level" hitSlop={4} style={({ pressed }) => [mt.btn, value <= 1 && mt.btnOff, pressed && { backgroundColor: T.tonal }]}><MIcon n="minus" s={20} c={T.ink} /></Pressable>
+        <View style={mt.segs}>
+          {Array.from({ length: 15 }, (_, k) => k + 1).map((i) => (
+            <Pressable key={i} onPress={() => onChange(i)} accessibilityRole="button" accessibilityLabel={`Level ${i}, ${diffName(i)}`} accessibilityState={{ selected: i === value }} hitSlop={{ top: 12, bottom: 12 }}
+              style={[mt.seg, i <= value && mt.segOn, i === value && mt.segNow]} />
+          ))}
+        </View>
+        <Pressable onPress={() => step(1)} disabled={value >= 15} accessibilityRole="button" accessibilityLabel="Harder by one level" hitSlop={4} style={({ pressed }) => [mt.btn, value >= 15 && mt.btnOff, pressed && { backgroundColor: T.tonal }]}><MIcon n="plus" s={20} c={T.ink} /></Pressable>
+      </View>
+      <View style={mt.anchors}>
+        {DIFF_ANCHORS.map(([name, lv]) => (
+          <Pressable key={name} onPress={() => onChange(lv)} accessibilityRole="button" accessibilityLabel={`${name}, level ${lv}`} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+            <Text style={[mt.anchor, value === lv && mt.anchorOn]}>{name}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={mt.desc}>{diffLine(value)}</Text>
+    </View>
+  );
+}
+const mt = StyleSheet.create({
+  box: { marginTop: 2 },
+  big: { fontSize: 22, lineHeight: 28, color: T.ink },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  btn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: '#747775', alignItems: 'center', justifyContent: 'center' },
+  btnOff: { opacity: 0.35 },
+  segs: { flex: 1, flexDirection: 'row', gap: 3, height: 32 },
+  seg: { flex: 1, borderRadius: 4, backgroundColor: '#E3E3E3' },
+  segOn: { backgroundColor: T.brand },
+  segNow: { backgroundColor: T.brandDark }, // the chosen level: one shade darker than the rest of the fill
+  anchors: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, paddingHorizontal: 48 }, // under the segments (the minus and plus buttons are 40 + 8 wide)
+  anchor: { fontSize: 13, color: T.sub },
+  anchorOn: { color: T.brand, fontWeight: '500' },
+  desc: { fontSize: 14, lineHeight: 20, color: T.sub, marginTop: 8 },
+});
 
 /** A numbered step heading. */
 function Step({ n, title, right, sub }) {
@@ -54,12 +127,12 @@ function Step({ n, title, right, sub }) {
 }
 
 /** One assignment / material in the picking list. */
-const PickRow = memo(function PickRow({ item, on, onToggle, tone }) {
+const PickRow = memo(function PickRow({ item, on, onToggle, tone, single }) {
   const w = isWork(item), st = w ? workState(item) : '';
   const mark = st === 'late' ? { t: 'Missing', c: T.red } : st === 'graded' ? { t: item.grade || 'Graded', c: T.green } : st === 'turnedin' ? { t: 'Turned in', c: T.green } : null;
   const sub = [item.kind === 'material' ? 'Material' : 'Assignment', w && item.dueAt && st !== 'graded' ? 'Due ' + shortDue(item) : postedLabel(item)].filter(Boolean).join(' · ');
   return (
-    <Pressable onPress={() => onToggle(item.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${item.title}. ${sub}`}
+    <Pressable onPress={() => onToggle(item.id)} accessibilityRole={single ? 'radio' : 'checkbox'} accessibilityState={single ? { selected: on } : { checked: on }} accessibilityLabel={`${item.title}. ${sub}`}
       style={({ pressed, hovered }) => [s.row, on && s.rowOn, (pressed || hovered) && !on && { backgroundColor: T.tonal }]}>
       <Check state={on ? 'on' : 'off'} />
       <View style={[s.rowIcon, { backgroundColor: tone.bg }]}><MIcon n={item.kind === 'material' ? 'book-outline' : 'clipboard-text-outline'} s={20} c={tone.fg} /></View>
@@ -99,6 +172,9 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
   const [n, setN] = useState(20);
   const [note, setNote] = useState('');
   const [optsOpen, setOptsOpen] = useState(false);
+  const [diff, setDiff] = useState(DIFF_DEFAULT); // how hard, 1 (baby) .. 15 (impossible); 8 is a class test
+  const [answers, setAnswers] = useState(true);  // (one assignment, worksheet) print the answer key at the end of the PDF
+  const [fileOff, setFileOff] = useState({});    // (one assignment) the attached files switched off as a source
   const [result, setResult] = useState(null); // after asking: { r, ... }
   const two = cw >= 620;
 
@@ -145,23 +221,43 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
   const poolIds = useMemo(() => new Set(pool.map((i) => i.id)), [pool]);
   const pickedIds = useMemo(() => Object.keys(picked).filter((id) => picked[id] && poolIds.has(id)), [picked, poolIds]);
   const nPicked = pickedIds.length;
+  const post = scope === 'item' && nPicked === 1 ? e.items.find((x) => x.id === pickedIds[0]) : null; // (one assignment) the post, and the files it came with
+  const postFiles = useMemo(() => (post ? (post.files || []).filter((f) => f.origin !== 'upload') : []), [post]);
+  const filesOn = postFiles.filter((f) => !fileOff[f.id]);
   const toggle = useCallback((id) => setPicked((p) => ({ ...p, [id]: !p[id] })), []);
+  const pickOne = useCallback((id) => { setPicked((p) => (p[id] ? {} : { [id]: true })); setFileOff({}); }, []); // one assignment: choosing another replaces it
   const setMany = (ids, on) => setPicked((p) => { const q = { ...p }; for (const id of ids) q[id] = on; return q; });
   const groupState = (g) => { const k = g.list.filter((i) => picked[i.id]).length; return k === 0 ? 'off' : k === g.list.length ? 'on' : 'some'; };
   const toggleGroup = (g) => setMany(g.list.map((i) => i.id), groupState(g) !== 'on');
 
   const chooseClass = (name) => {
-    if (name !== course) { setPicked({}); setQuery(''); setKindFilter('all'); setFold({}); setShowAll(false); setKind('custom'); setN(20); }
+    if (name !== course) { setPicked({}); setQuery(''); setKindFilter('all'); setFold({}); setShowAll(false); setKind('custom'); setN(20); setDiff(DIFF_DEFAULT); setAnswers(true); setFileOff({}); }
     setCourse(name); setClassOpen(false);
+    setTimeout(() => scroller.current && scroller.current.scrollTo({ y: 0, animated: false }), 0); // the list of classes folds into one card: start from the top again (the page is taller now, so it would otherwise keep a scrolled position)
   };
-  const chooseKind = (k) => { setKind(k); setN(k === 'teacher' ? 10 : 20); };
-  const canMake = !!course && (scope === 'class' ? pool.length > 0 : scope === 'pick' && nPicked > 0);
+  const chooseKind = (k) => { setKind(k); setN(k === 'teacher' || k === 'guide' ? 10 : 20); };
+  // one assignment keeps only one post ticked and offers the review sheet, the study guide and the worksheet; the other two offer the older three kinds
+  const chooseScope = (k) => {
+    setScope(k);
+    if (k === 'item') { setPicked((p) => { const one = Object.keys(p).find((id) => p[id]); return one ? { [one]: true } : {}; }); setFileOff({}); if (!ITEM_KINDS.some((x) => x.k === kind)) chooseKind('custom'); }
+    else if (kind === 'guide' || kind === 'worksheet') chooseKind('custom');
+  };
+  const canMake = !!course && (scope === 'class' ? pool.length > 0 : scope === 'pick' ? nPicked > 0 : scope === 'item' && nPicked === 1);
   const studyCount = scope === 'class' ? pool.length : nPicked;
 
+  const effN = diffCount(diff, n); // the questions really asked for: level 15 is always six, 13 and 14 stop at ten
   const make = () => {
     if (!canMake) return;
-    const r = e.requestStudy({ course, kind, n, note, scope, items: scope === 'pick' ? pickedIds.slice(0, 40) : [] });
-    setResult({ r, scope, count: studyCount, course, kind, n });
+    if (scope === 'item') {
+      // the files to read: none listed = all of the readable ones; the writer reads at most six
+      const files = filesOn.length === postFiles.length ? [] : filesOn.map((f) => f.id).slice(0, 6);
+      const num = kind === 'guide' ? 10 : effN, dq = kind === 'guide' ? 0 : diff; // (a study guide is teaching: no level)
+      const r = e.requestStudy({ course, kind, n: num, note, item: pickedIds[0], files, diff: dq, ...(kind === 'worksheet' && !answers ? { answers: false } : {}) });
+      setResult({ r, scope, count: 1, course, kind, n: num, diff: dq, title: post ? post.title : '', nFiles: filesOn.length });
+    } else {
+      const r = e.requestStudy({ course, kind, n: effN, note, scope, items: scope === 'pick' ? pickedIds.slice(0, 40) : [], diff });
+      setResult({ r, scope, count: studyCount, course, kind, n: effN, diff });
+    }
     setTimeout(() => scroller.current && scroller.current.scrollTo({ y: 0, animated: true }), 60);
   };
   const reset = () => { setResult(null); setPicked({}); setScope(''); };
@@ -171,10 +267,15 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
   if (result) {
     const ok = result.r === 'queued', dup = result.r === 'duplicate';
     const machine = conn.pcName;
+    const one = result.scope === 'item'; // one assignment (and the files it came with)
+    const noun = result.kind === 'guide' ? 'study guide' : result.kind === 'worksheet' ? 'worksheet' : 'review sheet';
     const steps = [
-      result.scope === 'class' ? `${cap(machine)} reads everything ${niceCourse(result.course)} has posted (${plural(result.count, 'post')}).` : `${cap(machine)} reads the ${plural(result.count, 'assignment')} you picked.`,
-      'It writes the teaching, the questions and the answers, then double-checks every one.',
-      `The sheet shows up in Study in ${studyEta(result.scope, result.count)}, with a notification.`,
+      result.scope === 'class' ? `${cap(machine)} reads everything ${niceCourse(result.course)} has posted (${plural(result.count, 'post')}).`
+        : one ? `${cap(machine)} reads the assignment${result.nFiles ? ` and ${plural(result.nFiles, 'file')}` : ''} you picked.` : `${cap(machine)} reads the ${plural(result.count, 'assignment')} you picked.`,
+      result.diff >= 15 ? 'It writes six hard questions and their answers, then double-checks every one. The sheet has no notes.'
+        : result.diff >= 1 && result.diff <= 4 ? 'It writes long, slow lessons, easy questions and every step of the answers, then double-checks every one.'
+          : 'It writes the teaching, the questions and the answers, then double-checks every one.',
+      `The sheet shows up in Study in ${studyEta(one ? '' : result.scope, result.count, result.kind, result.diff)}, with a notification.`,
     ];
     return (
       <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
@@ -184,8 +285,8 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
               <View style={[s.doneIcon, { backgroundColor: ok ? T.greenSoft : dup ? T.brandSoft : T.redSoft }]}>
                 <MIcon n={ok ? 'check' : dup ? 'timer-sand' : 'alert-circle-outline'} s={36} c={ok ? T.green : dup ? T.brandOn : T.red} />
               </View>
-              <Text style={s.doneTitle}>{ok ? 'Your review sheet is on its way' : dup ? 'That sheet is already being made' : 'Choose a class and what to study first'}</Text>
-              <Text style={s.doneSub}>{kindTitle(result.kind)} · {plural(result.n, 'question')} · {result.scope === 'class' ? 'whole class' : plural(result.count, 'assignment')}</Text>
+              <Text style={s.doneTitle}>{ok ? `Your ${noun} is on its way` : dup ? 'That sheet is already being made' : 'Choose a class and what to study first'}</Text>
+              <Text style={s.doneSub}>{kindTitle(result.kind)} · {result.kind === 'guide' ? '' : `${plural(result.n, 'question')} · `}{result.scope === 'class' ? 'whole class' : plural(result.count, 'assignment')}{result.diff ? ` · ${diffLabel(result.diff)}` : ''}</Text>
               {(ok || dup) && (
                 <View style={s.steps}>
                   {steps.map((t, i) => (
@@ -193,6 +294,7 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                   ))}
                 </View>
               )}
+              {ok && diffSlow(result.diff) && <Text style={s.fine}>{diffLabel(result.diff)} takes a few minutes longer: {result.diff >= 10 ? 'every answer is checked again before it is kept.' : 'the lessons are long.'}</Text>}
               {ok && !e.canSend && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>It goes out as soon as you are connected.</Text>}
               {ok && e.canSend && conn.pcKnown && !conn.pcOnline && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>{cap(machine)} looks off: it starts as soon as it is back on.</Text>}
               <View style={s.doneBtns}>
@@ -225,26 +327,94 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
     );
   };
 
+  // one of the three ways to choose what to study: a card with an icon, a title, a line about it and a radio mark
+  const scopeCard = (x, grow) => {
+    const on = scope === x.k;
+    return (
+      <Pressable key={x.k} onPress={() => chooseScope(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }}
+        style={({ pressed }) => [s.scope, grow && { flex: 1 }, on && { backgroundColor: T.brandSoft, borderColor: T.brand, borderWidth: 2 }, pressed && { opacity: 0.85 }]}>
+        <View style={[s.scopeIcon, on && { backgroundColor: '#fff' }]}><MIcon n={x.mi} s={26} c={on ? T.brand : T.sub} /></View>
+        <Text style={[s.scopeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
+        <Text style={s.scopeSub}>{x.sub}</Text>
+        <View style={s.scopeRadio}><MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} /></View>
+      </Pressable>
+    );
+  };
+  // one kind of sheet in the list of kinds: an icon, a title, a line, a radio mark
+  const kindRow = (x) => {
+    const on = kind === x.k;
+    return (
+      <Pressable key={x.k} onPress={() => chooseKind(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={({ pressed }) => [s.type, on && s.typeOn, pressed && { opacity: 0.85 }]}>
+        <MIcon n={x.mi} s={24} c={on ? T.brandOn : T.sub} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[s.typeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
+          <Text style={s.typeSub}>{x.sub}</Text>
+        </View>
+        <MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} />
+      </Pressable>
+    );
+  };
+  const focusField = <TextInput value={note} onChangeText={setNote} multiline maxLength={400} placeholder={math ? 'e.g. more word problems, or just the angle rules' : 'e.g. focus on osmosis'} placeholderTextColor={T.faint} style={s.field} />;
+  const countChips = diff >= 15
+    ? <View style={s.wrapRow}><Chip label="6 questions" on onPress={() => {}} /><Text style={s.lockNote}>Level 15 is always six questions.</Text></View>
+    : (
+      <View style={s.wrapRow}>
+        {COUNTS.map((k) => (k > diffCountMax(diff)
+          ? <View key={k} style={{ opacity: 0.35 }} pointerEvents="none" accessibilityElementsHidden><Chip label={String(k)} on={false} onPress={() => {}} /></View>
+          : <Chip key={k} label={String(k)} on={effN === k} onPress={() => setN(k)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />))}
+        {diff >= 13 && <Text style={s.lockNote}>Level {diff} stops at ten questions.</Text>}
+      </View>
+    );
+  // the options of ONE assignment: which sheet, how hard, how many questions, the answer key, which files to read
+  const itemOptions = (
+    <View style={s.opts}>
+      <Text style={s.lbl}>What kind of sheet?</Text>
+      <View style={{ gap: 8 }}>{ITEM_KINDS.map(kindRow)}</View>
+      {kind !== 'guide' && (<>
+        <Text style={s.lbl}>How hard?</Text>
+        <LevelMeter value={diff} onChange={setDiff} />
+        <Text style={s.lbl}>How many questions?</Text>
+        {countChips}
+      </>)}
+      {kind === 'worksheet' && (
+        <View style={s.keyRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.keyTitle}>Answer key</Text>
+            <Text style={s.keySub}>Printed on its own pages at the end of the PDF. The app always has the answers.</Text>
+          </View>
+          <Toggle value={answers} onChange={setAnswers} label="Include the answer key" />
+        </View>
+      )}
+      <Text style={s.lbl}>{postFiles.length ? `Files to read · ${filesOn.length} of ${postFiles.length}` : 'Files to read'}</Text>
+      {postFiles.length === 0
+        ? <Text style={s.fileNone}>This assignment has no files, so the sheet is made from its instructions.</Text>
+        : postFiles.map((f) => {
+          const on = !fileOff[f.id];
+          return (
+            <Pressable key={f.id} onPress={() => { if (on && filesOn.length <= 1) return; setFileOff((o) => ({ ...o, [f.id]: on })); }} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${f.name}${f.size ? ', ' + fmtBytes(f.size) : ''}`}
+              style={({ pressed, hovered }) => [s.fileRow, (pressed || hovered) && { backgroundColor: T.tonal }]}>
+              <Check state={on ? 'on' : 'off'} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={s.fileName} numberOfLines={2}>{f.name}</Text>
+                {!!f.size && <Text style={s.fileSub}>{fmtBytes(f.size)}</Text>}
+              </View>
+            </Pressable>
+          );
+        })}
+      <Text style={s.lbl}>Anything to focus on? (optional)</Text>
+      {focusField}
+    </View>
+  );
   const optionsBody = (
     <View style={s.opts}>
       <Text style={s.lbl}>What kind of sheet?</Text>
       <View style={{ gap: 8 }}>
-        {KIND_CHOICES.filter((x) => !x.math || math).map((x) => {
-          const on = kind === x.k;
-          return (
-            <Pressable key={x.k} onPress={() => chooseKind(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={({ pressed }) => [s.type, on && s.typeOn, pressed && { opacity: 0.85 }]}>
-              <MIcon n={x.mi} s={24} c={on ? T.brandOn : T.sub} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={[s.typeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
-                <Text style={s.typeSub}>{x.sub}</Text>
-              </View>
-              <MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} />
-            </Pressable>
-          );
-        })}
+        {KIND_CHOICES.filter((x) => !x.math || math).map(kindRow)}
       </View>
+      <Text style={s.lbl}>How hard?</Text>
+      <LevelMeter value={diff} onChange={setDiff} />
       <Text style={s.lbl}>How many questions?</Text>
-      <View style={s.wrapRow}>{COUNTS.map((k) => <Chip key={k} label={String(k)} on={n === k} onPress={() => setN(k)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />)}</View>
+      {countChips}
       <Text style={s.lbl}>Anything to focus on? (optional)</Text>
       <TextInput value={note} onChangeText={setNote} multiline maxLength={400} placeholder={math ? 'e.g. more word problems, or just the angle rules' : 'e.g. focus on osmosis'} placeholderTextColor={T.faint} style={s.field} />
     </View>
@@ -273,25 +443,18 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                 {[
                   { k: 'class', mi: 'school-outline', title: 'Whole class', sub: `Everything ${niceCourse(course)} has posted: ${plural(pool.length, 'assignment')} and materials. Best before a midterm or a final.` },
                   { k: 'pick', mi: 'checkbox-multiple-marked-outline', title: 'Pick assignments', sub: 'Choose the ones your test or quiz is on.' },
-                ].map((x) => {
-                  const on = scope === x.k;
-                  return (
-                    <Pressable key={x.k} onPress={() => setScope(x.k)} accessibilityRole="radio" accessibilityState={{ selected: on }}
-                      style={({ pressed }) => [s.scope, two && { flex: 1 }, on && { backgroundColor: T.brandSoft, borderColor: T.brand, borderWidth: 2 }, pressed && { opacity: 0.85 }]}>
-                      <View style={[s.scopeIcon, on && { backgroundColor: '#fff' }]}><MIcon n={x.mi} s={26} c={on ? T.brand : T.sub} /></View>
-                      <Text style={[s.scopeTitle, on && { color: T.brandOn }]}>{x.title}</Text>
-                      <Text style={s.scopeSub}>{x.sub}</Text>
-                      <View style={s.scopeRadio}><MIcon n={on ? 'radiobox-marked' : 'radiobox-blank'} s={22} c={on ? T.brand : T.faint} /></View>
-                    </Pressable>
-                  );
-                })}
+                ].map((x) => scopeCard(x, two))}
+              </View>
+              {/* a third way in, under the other two (so they keep their size): one assignment, and the files it came with */}
+              <View style={{ marginTop: 12 }}>
+                {scopeCard({ k: 'item', mi: 'file-document-outline', title: 'One assignment', sub: 'A study guide or a worksheet like one assignment, made from its files.' }, false)}
               </View>
             </>)}
 
             {/* 3 */}
-            {!!course && !classOpen && scope === 'pick' && (<>
-              <Step n="3" title="Pick the assignments" sub={nPicked ? `${nPicked} of ${pool.length} selected` : 'Tap the ones to study from'}
-                right={nPicked > 0 ? <Btn small kind="ghost" label="Clear" onPress={() => setPicked({})} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
+            {!!course && !classOpen && (scope === 'pick' || scope === 'item') && (<>
+              <Step n="3" title={scope === 'item' ? 'Pick the assignment' : 'Pick the assignments'} sub={scope === 'item' ? (nPicked ? '1 selected' : 'Tap the one to study from') : nPicked ? `${nPicked} of ${pool.length} selected` : 'Tap the ones to study from'}
+                right={scope === 'pick' && nPicked > 0 ? <Btn small kind="ghost" label="Clear" onPress={() => setPicked({})} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
               <View style={s.search}>
                 <MIcon n="magnify" s={22} c={T.sub} />
                 <TextInput value={query} onChangeText={setQuery} placeholder="Search assignments" placeholderTextColor={T.faint} style={s.searchInput} autoCorrect={false} returnKeyType="search" />
@@ -300,7 +463,7 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
               <View style={s.filters}>
                 {[['all', 'All'], ['assignment', 'Assignments'], ['material', 'Materials']].map(([k, l]) => <Chip key={k} label={l} on={kindFilter === k} onPress={() => setKindFilter(k)} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} />)}
                 <View style={{ flex: 1 }} />
-                <Btn small kind="ghost" label={visible.length && visible.every((i) => picked[i.id]) ? 'Deselect all' : 'Select all'} onPress={() => setMany(visible.map((i) => i.id), !(visible.length && visible.every((i) => picked[i.id])))} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />
+                {scope === 'pick' && <Btn small kind="ghost" label={visible.length && visible.every((i) => picked[i.id]) ? 'Deselect all' : 'Select all'} onPress={() => setMany(visible.map((i) => i.id), !(visible.length && visible.every((i) => picked[i.id])))} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} />}
               </View>
               {nPicked > 40 && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>A sheet reads up to 40 assignments at a time: the first 40 you ticked are used.</Text>}
               {groups.length === 0 && <Empty icon="search-outline" title={query ? 'Nothing matches that' : 'Nothing here yet'} text={query ? 'Try other words, or clear the search.' : 'This class has no assignments or materials the app knows about yet.'} />}
@@ -309,7 +472,9 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                 return (
                   <View key={g.k} style={{ marginTop: 14 }}>
                     <View style={s.gHead}>
-                      <Pressable onPress={() => toggleGroup(g)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: gs === 'on' }} accessibilityLabel={`Select all in ${g.label}`} style={s.gCheck}><Check state={gs} /></Pressable>
+                      {scope === 'item'
+                        ? <View style={s.gCheck} />
+                        : <Pressable onPress={() => toggleGroup(g)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: gs === 'on' }} accessibilityLabel={`Select all in ${g.label}`} style={s.gCheck}><Check state={gs} /></Pressable>}
                       <Pressable onPress={() => setFold((f) => ({ ...f, [g.k]: !f[g.k] }))} style={s.gTitleBox} accessibilityRole="button" accessibilityLabel={`${g.label}, ${open ? 'folds the list' : 'shows the list'}`}>
                         <Text style={s.gTitle} numberOfLines={2}>{g.label}</Text>
                         <Text style={s.gCount}>{k ? `${k} of ${g.list.length}` : g.list.length}</Text>
@@ -317,7 +482,7 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                       </Pressable>
                     </View>
                     <View style={s.gLine} />
-                    {open && g.list.map((i) => <PickRow key={i.id} item={i} on={!!picked[i.id]} onToggle={toggle} tone={tone} />)}
+                    {open && g.list.map((i) => <PickRow key={i.id} item={i} on={!!picked[i.id]} onToggle={scope === 'item' ? pickOne : toggle} tone={tone} single={scope === 'item'} />)}
                   </View>
                 );
               })}
@@ -331,15 +496,17 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
 
             {/* 4 */}
             {!!course && !classOpen && !!scope && (<>
-              <Step n={scope === 'pick' ? '4' : '3'} title="Sheet options"
+              <Step n={scope === 'pick' || scope === 'item' ? '4' : '3'} title="Sheet options"
                 right={scope === 'pick' ? <Btn small kind="ghost" label={optsOpen ? 'Done' : 'Change'} onPress={() => setOptsOpen((o) => !o)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
-              {scope === 'pick' && !optsOpen
-                ? (
-                  <Pressable onPress={() => setOptsOpen(true)} style={s.optsSummary} accessibilityRole="button" accessibilityLabel="Change the sheet options">
-                    <MIcon n="tune-variant" s={22} c={T.sub} />
-                    <Text style={s.optsSummaryTxt}>{kindTitle(kind)} · {plural(n, 'question')}{note.trim() ? ' · focus: ' + note.trim().slice(0, 40) : ''}</Text>
-                  </Pressable>
-                ) : optionsBody}
+              {scope === 'item'
+                ? (nPicked === 1 ? itemOptions : <Text style={s.fine}>Pick the assignment above first. Then you choose the sheet, how hard it is and which of its files to read.</Text>)
+                : scope === 'pick' && !optsOpen
+                  ? (
+                    <Pressable onPress={() => setOptsOpen(true)} style={s.optsSummary} accessibilityRole="button" accessibilityLabel="Change the sheet options">
+                      <MIcon n="tune-variant" s={22} c={T.sub} />
+                      <Text style={s.optsSummaryTxt}>{kindTitle(kind)} · {plural(effN, 'question')} · {diffLabel(diff)}{note.trim() ? ' · focus: ' + note.trim().slice(0, 40) : ''}</Text>
+                    </Pressable>
+                  ) : optionsBody}
               {!e.canSend && <Text style={[s.fine, { color: T.amber, fontWeight: '500' }]}>It goes out as soon as you are connected.</Text>}
             </>)}
           </View>
@@ -350,10 +517,13 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
         <View style={[s.bar, { paddingBottom: 12 + Math.max(0, insets.bottom - 6) }]}>
           <View style={s.barInner}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={s.barTitle} numberOfLines={1}>{scope === 'class' ? 'Whole class' : `${nPicked} selected`}</Text>
-              <Text style={s.barSub} numberOfLines={1}>{scope === 'class' ? `${plural(pool.length, 'post')} · ` : ''}{kindTitle(kind)} · {plural(n, 'question')}</Text>
+              <Text style={s.barTitle} numberOfLines={1}>{scope === 'class' ? 'Whole class' : scope === 'item' ? (post ? post.title : '1 selected') : `${nPicked} selected`}</Text>
+              <Text style={s.barSub} numberOfLines={1}>
+                {scope === 'class' ? `${plural(pool.length, 'post')} · ` : ''}{kindTitle(kind)}
+                {kind === 'guide' ? '' : ` · ${plural(effN, 'question')} · level ${diff}`}{scope === 'item' && postFiles.length ? ` · ${plural(filesOn.length, 'file')}` : ''}
+              </Text>
             </View>
-            <Btn mi="book-open-page-variant-outline" label="Make review sheet" onPress={make} style={BIG} />
+            <Btn mi="book-open-page-variant-outline" label={scope === 'item' ? MAKE_LABEL[kind] || 'Make review sheet' : 'Make review sheet'} onPress={make} style={BIG} />
           </View>
         </View>
       )}
@@ -424,8 +594,16 @@ const s = StyleSheet.create({
   rowSub: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
   rowMark: { fontSize: 12.5, fontWeight: '500', maxWidth: 90, textAlign: 'right' },
   hiddenRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 18, padding: 12, borderRadius: 12, backgroundColor: T.tonal },
+  lockNote: { fontSize: 13, lineHeight: 18, color: T.sub, alignSelf: 'center' },
   hiddenTxt: { flex: 1, fontSize: 13, lineHeight: 19, color: T.sub },
 
+  keyRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20, paddingVertical: 4 },
+  keyTitle: { fontSize: 15, fontWeight: '500', color: T.ink },
+  keySub: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14 },
+  fileName: { fontSize: 15, lineHeight: 20, fontWeight: '500', color: T.ink },
+  fileSub: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
+  fileNone: { fontSize: 14, lineHeight: 20, color: T.sub },
   opts: { backgroundColor: '#fff' },
   optsSummary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 16, backgroundColor: T.tonal },
   optsSummaryTxt: { flex: 1, fontSize: 15, color: T.ink },
