@@ -719,7 +719,7 @@ export function SheetScreen({ id }) {
     );
   }
   const sheet = parsed.sheet, stt = sheetStats(sheet, p), tone = classTone(item.course);
-  const guide = sheet.kind === 'guide', worksheet = sheet.kind === 'worksheet', nQ = sheet.questions.length;
+  const guide = sheet.kind === 'guide', worksheet = sheet.kind === 'worksheet' || sheet.kind === 'runthrough', nQ = sheet.questions.length;
   const title = sheetName(names, item, sheet.title);
   // a guide opens on its teaching; a worksheet with nothing to read first opens on its sections and problems
   const impossible = sheet.format === 'impossible'; // no notes, no keys, no formulas: just the questions

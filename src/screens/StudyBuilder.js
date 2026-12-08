@@ -33,7 +33,9 @@ const ITEM_KINDS = [
   { k: 'guide', mi: 'book-open-page-variant-outline', title: 'Study guide', sub: 'The teaching on clean pages, with the key terms and a short self-check.' },
   { k: 'worksheet', mi: 'file-document-outline', title: 'Worksheet like this', sub: 'A printable worksheet with the same parts and kinds of questions, new content, and an answer key.' },
 ];
-const ALL_KINDS = [...KIND_CHOICES, ...ITEM_KINDS.slice(1)];
+// Picked assignments only: their own questions one after the other (nothing new is written), the answer key at the back. No level, no count.
+const RUN_KIND = { k: 'runthrough', mi: 'file-document-multiple-outline', title: 'Mega worksheet (run-through)', sub: 'Every assignment you picked, in order, with its own questions. The answer key is at the back.' };
+const ALL_KINDS = [...KIND_CHOICES, ...ITEM_KINDS.slice(1), RUN_KIND];
 const MAKE_LABEL = { custom: 'Make review sheet', guide: 'Make study guide', worksheet: 'Make worksheet' };
 const COUNTS = [10, 20, 30, 50];
 const kindTitle = (k) => (ALL_KINDS.find((x) => x.k === k) || KIND_CHOICES[0]).title;
@@ -240,7 +242,7 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
   const chooseScope = (k) => {
     setScope(k);
     if (k === 'item') { setPicked((p) => { const one = Object.keys(p).find((id) => p[id]); return one ? { [one]: true } : {}; }); setFileOff({}); if (!ITEM_KINDS.some((x) => x.k === kind)) chooseKind('custom'); }
-    else if (kind === 'guide' || kind === 'worksheet') chooseKind('custom');
+    else if (kind === 'guide' || kind === 'worksheet' || (kind === 'runthrough' && k !== 'pick')) chooseKind('custom');
   };
   const canMake = !!course && (scope === 'class' ? pool.length > 0 : scope === 'pick' ? nPicked > 0 : scope === 'item' && nPicked === 1);
   const studyCount = scope === 'class' ? pool.length : nPicked;
@@ -254,6 +256,9 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
       const num = kind === 'guide' ? 10 : effN, dq = kind === 'guide' ? 0 : diff; // (a study guide is teaching: no level)
       const r = e.requestStudy({ course, kind, n: num, note, item: pickedIds[0], files, diff: dq, ...(kind === 'worksheet' && !answers ? { answers: false } : {}) });
       setResult({ r, scope, count: 1, course, kind, n: num, diff: dq, title: post ? post.title : '', nFiles: filesOn.length });
+    } else if (kind === 'runthrough') {
+      const r = e.requestStudy({ course, kind, scope: 'pick', items: pickedIds.slice(0, 40) });
+      setResult({ r, scope, count: studyCount, course, kind, n: 0, diff: 0 });
     } else {
       const r = e.requestStudy({ course, kind, n: effN, note, scope, items: scope === 'pick' ? pickedIds.slice(0, 40) : [], diff });
       setResult({ r, scope, count: studyCount, course, kind, n: effN, diff });
@@ -268,11 +273,12 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
     const ok = result.r === 'queued', dup = result.r === 'duplicate';
     const machine = conn.pcName;
     const one = result.scope === 'item'; // one assignment (and the files it came with)
-    const noun = result.kind === 'guide' ? 'study guide' : result.kind === 'worksheet' ? 'worksheet' : 'review sheet';
+    const run = result.kind === 'runthrough';
+    const noun = run ? 'mega worksheet' : result.kind === 'guide' ? 'study guide' : result.kind === 'worksheet' ? 'worksheet' : 'review sheet';
     const steps = [
       result.scope === 'class' ? `${cap(machine)} reads everything ${niceCourse(result.course)} has posted (${plural(result.count, 'post')}).`
         : one ? `${cap(machine)} reads the assignment${result.nFiles ? ` and ${plural(result.nFiles, 'file')}` : ''} you picked.` : `${cap(machine)} reads the ${plural(result.count, 'assignment')} you picked.`,
-      result.diff >= 15 ? 'It writes six hard questions and their answers, then double-checks every one. The sheet has no notes.'
+      run ? 'It puts their own questions in order and works out the answer key. Answers it cannot be sure of say “not determined”.' : result.diff >= 15 ? 'It writes six hard questions and their answers, then double-checks every one. The sheet has no notes.'
         : result.diff >= 1 && result.diff <= 4 ? 'It writes long, slow lessons, easy questions and every step of the answers, then double-checks every one.'
           : 'It writes the teaching, the questions and the answers, then double-checks every one.',
       `The sheet shows up in Study in ${studyEta(one ? '' : result.scope, result.count, result.kind, result.diff)}, with a notification.`,
@@ -286,7 +292,7 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                 <MIcon n={ok ? 'check' : dup ? 'timer-sand' : 'alert-circle-outline'} s={36} c={ok ? T.green : dup ? T.brandOn : T.red} />
               </View>
               <Text style={s.doneTitle}>{ok ? `Your ${noun} is on its way` : dup ? 'That sheet is already being made' : 'Choose a class and what to study first'}</Text>
-              <Text style={s.doneSub}>{kindTitle(result.kind)} · {result.kind === 'guide' ? '' : `${plural(result.n, 'question')} · `}{result.scope === 'class' ? 'whole class' : plural(result.count, 'assignment')}{result.diff ? ` · ${diffLabel(result.diff)}` : ''}</Text>
+              <Text style={s.doneSub}>{kindTitle(result.kind)} · {result.kind === 'guide' || run ? '' : `${plural(result.n, 'question')} · `}{result.scope === 'class' ? 'whole class' : plural(result.count, 'assignment')}{result.diff ? ` · ${diffLabel(result.diff)}` : ''}</Text>
               {(ok || dup) && (
                 <View style={s.steps}>
                   {steps.map((t, i) => (
@@ -500,7 +506,14 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
                 right={scope === 'pick' ? <Btn small kind="ghost" label={optsOpen ? 'Done' : 'Change'} onPress={() => setOptsOpen((o) => !o)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }} /> : null} />
               {scope === 'item'
                 ? (nPicked === 1 ? itemOptions : <Text style={s.fine}>Pick the assignment above first. Then you choose the sheet, how hard it is and which of its files to read.</Text>)
-                : scope === 'pick' && !optsOpen
+                : scope === 'pick' && (<View style={{ marginBottom: 8 }}>{kindRow(RUN_KIND)}</View>)}
+              {scope === 'item' ? null : kind === 'runthrough'
+                  ? (
+                    <Pressable onPress={() => { chooseKind('custom'); setOptsOpen(true); }} style={s.optsSummary} accessibilityRole="button" accessibilityLabel="Make a new review sheet instead">
+                      <MIcon n="tune-variant" s={22} c={T.sub} />
+                      <Text style={s.optsSummaryTxt}>Or make a new review sheet from them</Text>
+                    </Pressable>
+                  ) : scope === 'pick' && !optsOpen
                   ? (
                     <Pressable onPress={() => setOptsOpen(true)} style={s.optsSummary} accessibilityRole="button" accessibilityLabel="Change the sheet options">
                       <MIcon n="tune-variant" s={22} c={T.sub} />
@@ -520,10 +533,10 @@ export function StudyBuilder({ course: startCourse, items: startItems, onClose }
               <Text style={s.barTitle} numberOfLines={1}>{scope === 'class' ? 'Whole class' : scope === 'item' ? (post ? post.title : '1 selected') : `${nPicked} selected`}</Text>
               <Text style={s.barSub} numberOfLines={1}>
                 {scope === 'class' ? `${plural(pool.length, 'post')} · ` : ''}{kindTitle(kind)}
-                {kind === 'guide' ? '' : ` · ${plural(effN, 'question')} · level ${diff}`}{scope === 'item' && postFiles.length ? ` · ${plural(filesOn.length, 'file')}` : ''}
+                {kind === 'guide' || kind === 'runthrough' ? '' : ` · ${plural(effN, 'question')} · level ${diff}`}{scope === 'item' && postFiles.length ? ` · ${plural(filesOn.length, 'file')}` : ''}
               </Text>
             </View>
-            <Btn mi="book-open-page-variant-outline" label={scope === 'item' ? MAKE_LABEL[kind] || 'Make review sheet' : 'Make review sheet'} onPress={make} style={BIG} />
+            <Btn mi="book-open-page-variant-outline" label={kind === 'runthrough' ? 'Make mega worksheet' : scope === 'item' ? MAKE_LABEL[kind] || 'Make review sheet' : 'Make review sheet'} onPress={make} style={BIG} />
           </View>
         </View>
       )}

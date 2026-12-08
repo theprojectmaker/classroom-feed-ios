@@ -10,13 +10,13 @@ export { cleanFig };
 
 /** The sheet kinds a request may ask for. The PC writes the sheet (engine.requestStudy). 'guide' = a study guide (teaching, key terms, a short self-check);
  *  'worksheet' = a printable worksheet LIKE the source (same sections and question types, new content, an answer key). */
-export const STUDY_KINDS = ['custom', 'teacher', 'reteach', 'notes', 'review', 'guide', 'worksheet'];
+export const STUDY_KINDS = ['custom', 'teacher', 'reteach', 'notes', 'review', 'guide', 'worksheet', 'runthrough'];
 /** What a request studies from: 'class' = everything the class posted, 'pick' = the chosen posts (`items`); none = the old one-post / latest-day request. */
 export const STUDY_SCOPES = ['class', 'pick'];
 export const STUDY_WAIT = 15 * 60 * 1000;      // an asked-for sheet is "being made" for this long, then "still working — check back soon"
 export const STUDY_WAIT_LONG = 30 * 60 * 1000; // a whole class, a pile of picked assignments, a guide or a worksheet is much more to read and write: ten minutes and more is normal
 export const STUDY_KEEP = 3 * 60 * 60 * 1000;  // …and forgotten after this
-const LONG_KINDS = ['guide', 'worksheet'];
+const LONG_KINDS = ['guide', 'worksheet', 'runthrough'];
 /** How long a request is "being made" before the card says "still working": longer for a whole class / picked assignments / a guide / a worksheet / a baby or hard level. */
 export const studyWait = (q) => (q && (STUDY_SCOPES.includes(q.scope) || LONG_KINDS.includes(q.kind) || diffSlow(q.diff)) ? STUDY_WAIT_LONG : STUDY_WAIT);
 
@@ -63,13 +63,13 @@ export function idsKey(ids) {
 }
 
 /* ---------- wording ---------- */
-export const KIND_LABEL = { review: 'Review', notes: 'Notes review', reteach: 'Re-teach', hebrew: 'Hebrew week', math: 'Practice', custom: 'Custom', teacher: 'Study teacher', guide: 'Study guide', worksheet: 'Worksheet' };
-export const KIND_TONE = { review: 'blue', notes: 'violet', reteach: 'amber', hebrew: 'green', math: 'blue', custom: 'gray', teacher: 'violet', guide: 'gray', worksheet: 'gray' };
-export const KIND_ICON = { review: 'book-open-page-variant-outline', notes: 'notebook-outline', reteach: 'lightbulb-on-outline', hebrew: 'translate', math: 'calculator-variant-outline', custom: 'text-box-edit-outline', teacher: 'human-male-board', guide: 'book-open-page-variant-outline', worksheet: 'file-document-outline' };
+export const KIND_LABEL = { review: 'Review', notes: 'Notes review', reteach: 'Re-teach', hebrew: 'Hebrew week', math: 'Practice', custom: 'Custom', teacher: 'Study teacher', guide: 'Study guide', worksheet: 'Worksheet', runthrough: 'Mega worksheet' };
+export const KIND_TONE = { review: 'blue', notes: 'violet', reteach: 'amber', hebrew: 'green', math: 'blue', custom: 'gray', teacher: 'violet', guide: 'gray', worksheet: 'gray', runthrough: 'gray' };
+export const KIND_ICON = { review: 'book-open-page-variant-outline', notes: 'notebook-outline', reteach: 'lightbulb-on-outline', hebrew: 'translate', math: 'calculator-variant-outline', custom: 'text-box-edit-outline', teacher: 'human-male-board', guide: 'book-open-page-variant-outline', worksheet: 'file-document-outline', runthrough: 'file-document-multiple-outline' };
 export const kindLabel = (k) => KIND_LABEL[k] || (k ? String(k).charAt(0).toUpperCase() + String(k).slice(1) : 'Review');
 export const TYPE_LABEL = { mc: 'Multiple choice', tf: 'True or false', short: 'Short answer', fill: 'Fill in the blank', solve: 'Solve it', translate: 'Translate', graph: 'Graph it', parts: 'Multi-part', extended: 'Extended response' };
 /** What a request is called while it is being made ("Making your review sheet…"). */
-export const REQ_WORD = { custom: 'review sheet', teacher: 'practice problems', reteach: 'teaching sheet', notes: 'notes review', review: 'review sheet', guide: 'study guide', worksheet: 'worksheet' };
+export const REQ_WORD = { custom: 'review sheet', teacher: 'practice problems', reteach: 'teaching sheet', notes: 'notes review', review: 'review sheet', guide: 'study guide', worksheet: 'worksheet', runthrough: 'mega worksheet' };
 export const reqWord = (q) => `${q && q.scope === 'class' ? 'whole-class ' : ''}${REQ_WORD[q && q.kind] || 'sheet'}`;
 const plural0 = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** How long the writer needs, in words, for a request that reads `count` posts (scope 'class' or 'pick'), or for one assignment (no scope). */

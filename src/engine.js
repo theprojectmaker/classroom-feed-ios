@@ -18,7 +18,7 @@ import { isStudy, niceCourse } from './util';
 import { autoScanGap, connInfo } from './conn';
 import { STUDY_KEEP, STUDY_KINDS, STUDY_SCOPES, idsKey, sheetStamp, studyArrived, studyWait } from './study';
 
-const LONG_KINDS_E = ['guide', 'worksheet']; // sheets that take a while to write (the engine keeps looking for them for longer)
+const LONG_KINDS_E = ['guide', 'worksheet', 'runthrough']; // sheets that take a while to write (the engine keeps looking for them for longer)
 import { SEED } from './seed';
 
 const BOT_UPLOAD_MAX = 23 * 1024 * 1024; // the bot stores files up to 24 MB; bigger ones always travel through iCloud

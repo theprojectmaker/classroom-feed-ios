@@ -8,8 +8,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCtx } from '../ctx';
-import { T } from '../theme';
-import { Avatar, Btn, FileBadge, Header, IconBtn, MIcon, Progress, RowIcon, Text, WorkRow, cleanBody, hasUpdate, isOpen, isWork, niceName, parseQuestion, parseThread, postedDetail, realName, shortDue, useLayoutWidth, useNow, whenLabel, workState } from '../ui';
+import { T, classTone, shadowSm } from '../theme';
+import { Avatar, Btn, FileBadge, Header, IconBtn, MIcon, Progress, Text, WorkRow, cleanBody, hasUpdate, isOpen, isWork, niceName, parseQuestion, parseThread, postedDetail, realName, shortDue, useLayoutWidth, useNow, whenLabel, workState } from '../ui';
 import { fmtBytes } from '../lib';
 import { fileExists, openFile, resolveLocal } from '../files';
 import { connInfo, turninView } from '../conn';
@@ -19,7 +19,19 @@ import { quillCan } from '../quill';
 import { RequestSheet, StudyStrip, afterMenu } from '../studyui';
 
 const pct = (p) => (p && p.total ? Math.round(((p.done || 0) / p.total) * 100) : 0);
-const TWO = 780; // from this width up the page has two columns, as Classroom does
+const SIDE = 600; // from this width up attachment cards sit side by side
+
+/** The page's own buttons in the class's colour, as Classroom draws them: solid for the main action, outlined for "Add or create". */
+function ClassBtn({ label, mi, color, outline, disabled, onPress, style }) {
+  const fg = outline ? color : '#fff';
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => [s.cbtn, outline ? s.cbtnLine : { backgroundColor: color }, disabled && { opacity: 0.4 }, pressed && { opacity: 0.75 }, style]}>
+      {!!mi && <MIcon n={mi} s={20} c={fg} />}
+      <Text style={[s.cbtnTxt, { color: fg }]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 /** The class's teacher, for "Add comment to …": the name from the People page, else whoever posted this. */
 function teacherFor(e, item) {
@@ -43,8 +55,8 @@ function Attachment({ f, onPress, style }) {
   else state = asked ? 'Asked your PC — it arrives shortly' : 'Not copied to iCloud yet';
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.attach, style, pressed && { backgroundColor: T.tonal }]}>
-      <FileBadge name={f.name} size={56} />
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={s.attachIcon}><FileBadge name={f.name} size={44} /></View>
+      <View style={{ flex: 1, minWidth: 0, paddingVertical: 8 }}>
         <Text style={s.fileName} numberOfLines={2}>{f.name}</Text>
         <Text style={[s.fileSub, { color: tone }]} numberOfLines={1}>{fmtBytes(f.size)} · {state}</Text>
         {p && !p.error && <Progress value={pct(p) / 100} style={{ marginTop: 6 }} />}
@@ -184,7 +196,8 @@ export function ItemScreen({ id }) {
     return () => clearTimeout(t);
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!item) return <View style={{ flex: 1, backgroundColor: '#fff', justifyContent: 'center' }}><Text style={[s.none, { textAlign: 'center' }]}>This post is not here any more.</Text><View style={{ alignItems: 'center', marginTop: 16 }}><Btn kind="outline" label="Go back" onPress={pop} /></View></View>;
-  const two = cw >= TWO; // big screen: instructions on the left, Your work + Private comments on the right — as Classroom does
+  const side = cw >= SIDE; // wide enough for two attachment cards in a row
+  const tint = classTone(item.course).fg; // the class's own colour, as Classroom draws it (grey classes stay grey)
   const work = isWork(item);
   const canStudy = !item.mine && (work || item.kind === 'material'); // a post your PC can make a review sheet from (not a plain announcement or message)
   const ws = workState(item);
@@ -206,7 +219,7 @@ export function ItemScreen({ id }) {
   const minsLeft = item.dueAt ? Math.ceil((item.dueAt - now) / 60000) : 0;
   const cb = cleanBody(item.body); // the instructions without Classroom's own header lines, and the points if it had any
   const stateWord = queued ? 'Turning in…' : turnedIn ? (/late/i.test(item.status || '') ? 'Turned in late' : 'Turned in') : excused ? 'Excused' : graded ? 'Graded' : ws === 'late' ? 'Missing' : ws === 'done' ? 'Done' : 'Assigned';
-  const stateColor = ws === 'late' ? T.red : turnedIn || graded ? T.green : T.ink;
+  const stateColor = ws === 'late' ? T.red : T.green;
   const author = realName(item.author) ? niceName(item.author) : '';
   const line1 = [author, postedDetail(item)].filter(Boolean).join('  •  ');
   const pts = item.points ? item.points + (item.points === '1' ? ' point' : ' points') : cb.points; // what it is worth, read from Classroom's own header (older posts: from the text)
@@ -264,7 +277,7 @@ export function ItemScreen({ id }) {
 
       {/* Graded work can still take a new file (Classroom lets you resubmit); work that is turned in and waiting cannot. */}
       {mine.length > 0 && !turnedIn && !queued && <View style={s.divider} />}
-      {!turnedIn && !queued && !isQ && <Btn kind="outline" mi="plus" label="Add or create" onPress={addMenu} />}
+      {!turnedIn && !queued && !isQ && <ClassBtn outline color={tint} mi="plus" label="Add or create" onPress={addMenu} />}
 
       {canClassroom && (<>
         {queued ? (<>
@@ -295,18 +308,18 @@ export function ItemScreen({ id }) {
             </View>
           ) : (<>
             <Text style={s.hint}>Your teacher already {excused ? 'excused' : 'graded'} this one, so your file{mine.length > 1 ? 's have' : ' has'} not been sent. You can still hand it in.</Text>
-            <Btn label={sending ? 'Resubmit when sent' : 'Resubmit'} onPress={() => setAskResubmit(true)} />
+            <ClassBtn color={tint} label={sending ? 'Resubmit when sent' : 'Resubmit'} onPress={() => setAskResubmit(true)} />
           </>)}
         </>) : (<>
           {tv.failed && failedBox('It wasn’t turned in')}
           {isQ ? (dueLocked ? (
             <Text style={s.hint}>Classroom closed this one when the due time passed.</Text>
           ) : (<>
-            <Btn mi="send" label="Turn in" disabled={!draft.trim()} onPress={() => e.turnIn(item, { answer: draft })} />
+            <ClassBtn color={tint} label="Turn in" disabled={!draft.trim()} onPress={() => e.turnIn(item, { answer: draft })} />
             <Text style={s.hint}>Your PC types the answer into Classroom and turns it in, usually within a few seconds. This works on school Wi-Fi too.</Text>
             {pcInfo.pcKnown && !pcInfo.pcOnline && <Text style={[s.hint, { color: T.amber, fontWeight: '500' }]}>Your PC looks offline: the answer goes in once it is back. If this one closes soon, turn it in on Google Classroom yourself.</Text>}
           </>)) : mine.length > 0 ? (
-            <Btn label={sending ? 'Turn in when sent' : 'Turn in'} onPress={() => e.turnIn(item)} />
+            <ClassBtn color={tint} label={sending ? 'Turn in when sent' : 'Turn in'} onPress={() => e.turnIn(item)} />
           ) : askEmpty ? (
             <View style={{ gap: 10 }}>
               <Text style={s.hint}>This hands it in on Google Classroom with nothing attached. Your teacher sees it as turned in.</Text>
@@ -316,7 +329,7 @@ export function ItemScreen({ id }) {
               </View>
             </View>
           ) : (
-            <Btn label="Mark as done" onPress={() => setAskEmpty(true)} />
+            <ClassBtn color={tint} label="Mark as done" onPress={() => setAskEmpty(true)} />
           )}
           {!isQ && <Text style={s.hint}>{mine.length ? `Your PC attaches your file${mine.length > 1 ? 's' : ''} and presses Turn in on Google Classroom for you. This works on school Wi-Fi too.` : 'Add your finished work above, then turn it in.'}</Text>}
         </>)}
@@ -355,42 +368,45 @@ export function ItemScreen({ id }) {
     <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={onPageLayout}>
       {/* the keyboard pushes the page up instead of covering the comment box */}
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
-        <View style={[s.wrap, two && s.wrapTwo]}>
-          <View style={two ? { flex: 1, minWidth: 0 } : null}>
-            <View style={s.headRow}>
-              {two && <RowIcon item={item} size={40} />}
-              <Text style={[s.title, two && s.titleBig]}>{item.title}</Text>
-              <IconBtn mi="dots-vertical" onPress={moreMenu} size={24} color={T.ink} style={{ marginTop: two ? 0 : -6, marginRight: -10 }} />
-            </View>
-            <View style={s.metaBox}>
+        <View style={s.wrap}>
+          <View style={s.headRow}>
+            <View style={[s.headIcon, { backgroundColor: tint }]}><MIcon n={item.kind === 'material' ? 'book-outline' : item.kind === 'announcement' ? 'bullhorn-outline' : 'clipboard-text-outline'} s={24} c="#fff" /></View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[s.title, side && s.titleBig, { color: tint }]}>{item.title}</Text>
               {!!line1 && <Text style={s.meta1}>{line1}</Text>}
-              {!!(line2 || due) && <Text style={s.meta2}>{line2}{line2 && due ? '  |  ' : ''}<Text style={ws === 'late' && due ? { color: T.red } : null}>{due}</Text></Text>}
-              {item.starred && <View style={s.pinned}><MIcon n="pin" s={14} c={T.amberFill} /><Text style={s.pinnedTxt}>Pinned</Text></View>}
             </View>
+            <IconBtn mi="dots-vertical" onPress={moreMenu} size={24} color={tint} style={{ marginRight: -10 }} />
+          </View>
+          <View style={[s.body0, side && s.indent]}>
+            {!!(line2 || due) && (
+              <View style={s.pointsRow}>
+                <Text style={[s.meta2, { flex: 1 }]}>{line2}</Text>
+                <Text style={[s.meta2, ws === 'late' && due ? { color: T.red } : null]}>{due}</Text>
+              </View>
+            )}
+            {item.starred && <View style={s.pinned}><MIcon n="pin" s={14} c={T.amberFill} /><Text style={s.pinnedTxt}>Pinned</Text></View>}
+            <View style={[s.rule, { backgroundColor: tint }]} />
             {hasUpdate(item) && (
               <View style={s.update}><MIcon n="bell-ring-outline" s={20} c={T.red} /><Text style={s.updateTxt}>Updated · {item.change_note || item.changeNote}</Text></View>
             )}
-
-            <View style={s.divider2} />
             {!!cb.text && <View style={s.instr}><RichText text={cb.text} /></View>}
             {answerCard}
 
             {theirs.length > 0 && (
-              <View style={[s.attachWrap, two && { marginRight: 0 }]}>
-                {theirs.map((f) => <Attachment key={f.id} f={f} style={two ? s.attachHalf : null} onPress={() => openPreview(f, files)} />)}
+              <View style={s.attachWrap}>
+                {theirs.map((f) => <Attachment key={f.id} f={f} style={side ? s.attachHalf : null} onPress={() => openPreview(f, files)} />)}
               </View>
             )}
 
             {canStudy && <StudyStrip item={item} onAsk={() => setAsking(true)} />}
 
-            {!two && yourWork}
-            {!two && comments}
+            {yourWork}
+            {comments}
 
             <StepsCard item={item} />
             <NotesCard item={item} />
             {!!item.url && <View style={{ marginTop: 24, alignItems: 'flex-start' }}><Btn kind="outline" mi="open-in-new" label="Open in Google Classroom" onPress={() => Linking.openURL(item.url).catch(() => notify('That only opens on normal internet.'))} /></View>}
           </View>
-          {two && <View style={s.side}>{yourWork}{comments}</View>}
         </View>
       </ScrollView>
       {asking && <RequestSheet course={item.course} item={item} onClose={() => setAsking(false)} />}
@@ -483,20 +499,24 @@ export function AttachPicker({ incoming, items, onPick, onClose }) {
 
 const s = StyleSheet.create({
   page: { paddingBottom: 120 },
-  wrap: { width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8 },
-  wrapTwo: { paddingHorizontal: 24, flexDirection: 'row', alignItems: 'flex-start', gap: 24 },
-  side: { width: 340 },
+  wrap: { width: '100%', maxWidth: 800, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12 },
+  headIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  body0: { },
+  indent: { paddingLeft: 60 },
+  pointsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
+  rule: { height: 1, marginTop: 12 },
+  cbtn: { height: 44, borderRadius: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 },
+  cbtnLine: { borderWidth: 1, borderColor: T.line, backgroundColor: '#fff' },
+  cbtnTxt: { fontSize: 14, fontWeight: '500' },
   headRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, paddingTop: 4 },
-  title: { flex: 1, fontSize: 28, fontWeight: '400', color: T.ink, lineHeight: 36 },
-  titleBig: { fontSize: 32, lineHeight: 40 },
-  metaBox: { marginTop: 14, gap: 8 },
+  title: { fontSize: 26, fontWeight: '400', lineHeight: 34 },
+  titleBig: { fontSize: 30, lineHeight: 38 },
   meta1: { fontSize: 14, color: T.sub, lineHeight: 20 },
   meta2: { fontSize: 14, color: T.ink, lineHeight: 20 },
   pinned: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   pinnedTxt: { fontSize: 13, color: T.amber, fontWeight: '500' },
   update: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, backgroundColor: T.redSoft },
   updateTxt: { flex: 1, color: T.red, fontWeight: '500', fontSize: 14 },
-  divider2: { height: 1, backgroundColor: T.line, marginTop: 16 },
   instr: { paddingTop: 16 },
   none: { fontSize: 14, color: T.sub },
   body: { fontSize: 14, lineHeight: 20, color: T.ink },
@@ -508,12 +528,13 @@ const s = StyleSheet.create({
   answerText: { fontSize: 15, lineHeight: 22, color: T.ink },
   answerHint: { fontSize: 12.5, color: T.sub },
   attachWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 20 },
-  attach: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingRight: 14, borderRadius: 8, borderWidth: 1, borderColor: T.line, backgroundColor: '#fff', width: '100%' },
-  attachHalf: { width: '48.5%', flexGrow: 1, minWidth: 260 },
+  attach: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingRight: 14, borderRadius: 8, borderWidth: 1, borderColor: T.line, backgroundColor: '#fff', width: '100%', overflow: 'hidden' },
+  attachHalf: { width: '48.5%', flexGrow: 1, minWidth: 250 },
+  attachIcon: { width: 76, alignSelf: 'stretch', minHeight: 72, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: T.line },
   fileName: { fontSize: 14, color: T.ink, fontWeight: '500', lineHeight: 20 },
   fileSub: { fontSize: 12, color: T.sub, marginTop: 2 },
   quillRow: { marginTop: 8, alignItems: 'flex-start' },
-  panel: { backgroundColor: T.tonal2, borderRadius: 16, padding: 16, gap: 14, marginTop: 16 },
+  panel: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: T.line, padding: 20, gap: 14, marginTop: 16, ...shadowSm },
   panelHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   panelTitle: { flex: 1, fontSize: 15, fontWeight: '400', color: T.ink },
   panelBig: { flex: 1, fontSize: 22, fontWeight: '400', color: T.ink },
