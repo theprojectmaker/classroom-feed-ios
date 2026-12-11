@@ -246,9 +246,10 @@ export function ItemScreen({ id }) {
   };
   // "+ Add or create": Classroom opens a little menu (Link / File / Google Drive…). Ours: File, Photos, Camera.
   const addMenu = () => e.openMenu([
-    { label: 'File', mi: 'paperclip', onPress: pickFile },
-    { label: 'Photos', mi: 'image-outline', onPress: pickPhotos },
-    ...(Platform.OS !== 'web' ? [{ label: 'Camera', mi: 'camera-outline', onPress: takePhoto }] : []),
+    // iOS silently refuses to open the file / photo / camera picker while this menu is still going away: wait for it (afterMenu)
+    { label: 'File', mi: 'paperclip', onPress: () => afterMenu(pickFile) },
+    { label: 'Photos', mi: 'image-outline', onPress: () => afterMenu(pickPhotos) },
+    ...(Platform.OS !== 'web' ? [{ label: 'Camera', mi: 'camera-outline', onPress: () => afterMenu(takePhoto) }] : []),
   ]);
   const moreMenu = () => e.openMenu([
     ...(canStudy ? [{ label: 'Review sheet', mi: 'book-open-page-variant-outline', onPress: () => afterMenu(() => setAsking(true)) }] : []),
