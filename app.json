@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.solyapps.classroomfeed",
       "supportsTablet": true,
       "infoPlist": {
-        "CFBundleDisplayName": "Classroom",
+        "CFBundleDisplayName": "My Classroom",
         "ITSAppUsesNonExemptEncryption": false,
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": false,

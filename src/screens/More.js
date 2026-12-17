@@ -98,7 +98,7 @@ export function MoreScreen() {
           <SectionTitle title="Notifications" />
           <Card style={{ padding: 16, gap: 12 }}>
             <Row ok={push.granted === null ? null : push.granted && !!push.token} title={push.granted === false ? 'Notifications are turned off' : push.token ? 'Notifications are on' : 'Setting up notifications…'}
-              sub={push.granted === false ? 'Turn them on for Classroom in the Settings app.' : 'For new assignments, materials and announcements, grades, and private comments from your teacher. Older posts that are added late are counted in one small notification.'} />
+              sub={push.granted === false ? 'Turn them on for My Classroom in the Settings app.' : 'For new assignments, materials and announcements, grades, and private comments from your teacher. Older posts that are added late are counted in one small notification.'} />
             <View style={s.swRow}>
               <View style={{ flex: 1, minWidth: 0 }}><Text style={s.rowTitle}>Due date reminders</Text><Text style={s.rowSub}>The evening before, and two hours before.</Text></View>
               <Switch value={cfg.reminders === true} onValueChange={(v) => e.setPref('reminders', v)} trackColor={{ true: T.brand, false: '#E3E3E3' }} thumbColor="#fff" accessibilityLabel="Due date reminders" />
