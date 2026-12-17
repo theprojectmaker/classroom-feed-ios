@@ -1,22 +1,44 @@
-// Notifications as Google Classroom lists them ("New assignment from …", "New material from …", "New grade from …", "Reminder: Due
-// tomorrow"). They are BUILT from the posts this app already has (so they work on every Wi-Fi, with nothing extra to fetch), and what
+// Notifications as Google Classroom lists them ("New assignment from …", "New material from …", "New grade from …",
+// "New private comment from …"). They are BUILT from the posts this app already has (so they work on every Wi-Fi, with nothing extra to fetch), and what
 // has been read is kept on this device: everything up to the last "Mark all as read", plus single rows opened since.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { load, save } from './lib';
-import { DAY, isDone, isWork, realName } from './util';
+import { DAY, realName } from './util';
 import { fullName } from './banner';
+
+/** The comments of a thread: [{ who, text }]. A "NAME • Dec 9" line starts one, the lines under it are its text. */
+export function parseThread(raw) {
+  const out = [];
+  for (const line of String(raw || '').split('\n')) {
+    const m = line.match(/^(.{2,80}?) [•·] (.{2,40})$/);
+    if (m && /^(today|yesterday|just now|edited|\d{1,2}:\d\d|[A-Z][a-z]{2} \d{1,2})/i.test(m[2])) out.push({ who: m[1].trim(), text: '' });
+    else if (out.length) out[out.length - 1].text += (out[out.length - 1].text ? '\n' : '') + line.trim();
+  }
+  return out;
+}
+/** Your own name as Classroom writes it: the one that comments in the most classes (a teacher only writes in their own). */
+export function ownName(items) {
+  const by = new Map();
+  for (const i of items || []) for (const c of parseThread(i && i.comments)) { const k = c.who.toLowerCase(); if (!by.has(k)) by.set(k, new Set()); by.get(k).add(i.course); }
+  const top = [...by].sort((a, b) => b[1].size - a[1].size)[0];
+  return top && top[1].size >= 2 ? top[0] : '';
+}
 
 /** The list, newest first. Each row: { id, at, title, sub, who, course, itemId, kind }. */
 export function buildNotifs(items, now = Date.now()) {
   const out = [];
-  const since = now - 120 * DAY;
+  const since = now - 120 * DAY, me = ownName(items), late = new Map(); // late: day -> older posts that were only added then
   for (const i of items || []) {
     if (!i || i.kind === 'study' || i.kind === 'email') continue;
     const who = realName(i.author) ? String(i.author).trim() : '';
     const from = who ? ` from ${who}` : '';
     const posted = i.posted_at || i.created_at || 0;
     const base = { who, course: i.course, itemId: i.id };
-    if (posted > since) {
+    const added = i.created_at || 0;
+    if (posted && added - posted > 2 * DAY) { // it was already old when it arrived: counted, never announced one by one
+      const day = new Date(added).toDateString(), g = late.get(day) || { at: 0, n: 0, itemId: i.id };
+      g.n++; if (added > g.at) { g.at = added; g.itemId = i.id; } late.set(day, g);
+    } else if (posted > since) {
       if (i.kind === 'announcement') out.push({ ...base, id: `${i.id}:post`, kind: 'post', at: posted, title: `New announcements${from}`, sub: `${fullName(i.course)} • See details` });
       else if (i.kind === 'material') out.push({ ...base, id: `${i.id}:post`, kind: 'post', at: posted, title: `New material${from}`, sub: `${i.title} • See details` });
       else out.push({ ...base, id: `${i.id}:post`, kind: 'post', at: posted, title: `New assignment${from}`, sub: `${i.title} • See details` });
@@ -28,12 +50,12 @@ export function buildNotifs(items, now = Date.now()) {
       const at = /grade/i.test(note) && changed ? changed : i.dueAt && i.dueAt < now && i.dueAt > posted ? i.dueAt + 3600e3 : posted;
       if (at > since) out.push({ ...base, id: `${i.id}:grade`, kind: 'grade', at, title: `New grade${from}`, sub: `${i.title} • View grade` });
     }
-    if (/comment/i.test(note) && changed > since) out.push({ ...base, id: `${i.id}:comment:${changed}`, kind: 'comment', at: changed, title: 'New private comments', sub: `${i.title} • View comments` });
-    if (isWork(i) && !isDone(i) && i.dueAt && i.dueAt > now && i.dueAt - now < 36 * 3600e3) {
-      const day = new Date(i.dueAt).toDateString() === new Date(now).toDateString() ? 'today' : 'tomorrow';
-      out.push({ ...base, id: `${i.id}:due:${day}`, kind: 'due', at: Math.min(now, Math.max(i.dueAt - 24 * 3600e3, now - 6 * 3600e3)), title: `Reminder: Due ${day}`, sub: `${i.title}${from} • View assignment` });
+    if (/comment/i.test(note) && changed > since) { // only your teacher's: never one you wrote yourself
+      const last = parseThread(i.comments).pop();
+      if (last && last.who.toLowerCase() !== me) out.push({ ...base, who: last.who, id: `${i.id}:comment:${changed}`, kind: 'comment', at: changed, title: `New private comment from ${last.who}`, sub: `${i.title} • View comment` });
     }
   }
+  for (const [day, g] of late) if (g.at > since) out.push({ id: `late:${day}`, kind: 'late', at: g.at, who: 'Classroom', course: '', itemId: '', title: `${g.n} old assignment${g.n === 1 ? '' : 's'} added to Classroom`, sub: '' });
   return out.sort((a, b) => b.at - a.at);
 }
 

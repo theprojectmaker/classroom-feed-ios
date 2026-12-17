@@ -13,7 +13,7 @@ import * as Updates from 'expo-updates';
 import { DEFAULTS, drop, guessMime, load, makeApi, save, uid } from './lib';
 import * as cloud from './cloudcore';
 import { downloadFile, fileExists, fileSize, readSliceBase64, removeLocal, saveFromCloud, saveLocal } from './files';
-import { cancelReminders, scheduleReminders } from './remind';
+import { cancelReminders, scheduleReminders, setReminders } from './remind';
 import { isStudy, niceCourse } from './util';
 import { autoScanGap, connInfo } from './conn';
 import { STUDY_KEEP, STUDY_KINDS, STUDY_SCOPES, idsKey, sheetStamp, studyArrived, studyWait } from './study';
@@ -215,7 +215,6 @@ export function useEngine({ onOpenItem }) {
     const posts = got.filter((i) => !isStudy(i)); // a study sheet is not a post: no "new" sheet, no reminder
     const brandNew = posts.filter((i) => !known.has(i.id) && i.kind !== 'email' && (i.created_at || 0) > Date.now() - 2 * DAY); // an old post turning up late is not news
     // The "N new" sheet is for news. A big batch at once is this device catching up (first sync of a new version), not news.
-    if (!quiet && known.size && brandNew.length && brandNew.length <= 25) setFresh((f) => { const have = new Set(f.map((x) => x.id)); return [...f, ...brandNew.filter((x) => !have.has(x.id))].slice(0, 40); });
     merge(got, full);
     posts.forEach((it) => { if (it.dueAt && !it.submitted) scheduleReminders(it); else if (it.submitted) cancelReminders(it); });
   }, [merge]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -544,6 +543,14 @@ export function useEngine({ onOpenItem }) {
   autoScanRef.current = autoScanCheck;
   const setAutoScan = useCallback((on) => { setCfg({ ...r.cfg, autoScan: !!on }); if (on) setTimeout(() => autoScanRef.current(), 600); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** A switch from Settings (showScan: the scan banner on Home; reminders: due-date reminders). */
+  const setPref = useCallback((k, v) => setCfg({ ...r.cfg, [k]: v }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ready) return;
+    const on = cfg.reminders === true;
+    setReminders(on).then(() => { if (on) r.items.forEach((i) => { if (i.dueAt && !i.submitted) scheduleReminders(i); }); });
+  }, [ready, cfg.reminders]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** A private comment for the teacher: shown at once, posted on the assignment in Google Classroom by your PC. */
   const sendComment = useCallback((item, text) => {
     const t = String(text || '').trim().slice(0, 2000);
@@ -713,7 +720,7 @@ export function useEngine({ onOpenItem }) {
     api: apiRef.current, canSend: net.mode === 'bot' || cloud.canWrite(ck), canWriteCloud: cloud.canWrite(ck), canReadCloud: cloud.canRead(ck),
     notify, sync, refresh: () => sync({ manual: true }), setFresh, updateItem, onSaved, getFile, wantFile,
     addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem,
-    requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming,
+    requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, setPref, applyIncoming,
   }), [ready, cfg, ck, items, saved, remote, net, outbox, jobs, progress, fresh, notice, refreshing, wanted, push, study, studyReq, who,
-    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, applyIncoming]);
+    notify, sync, updateItem, onSaved, getFile, wantFile, addWork, retryWork, removeWork, turnIn, cancelTurnIn, toggleSubmitted, scanNow, pushTestViaRequest, sendComment, togglePin, testLoop, addItem, deleteItem, requestStudy, dismissStudyReq, onAuth, signOut, setSchoolMode, setAutoScan, setPref, applyIncoming]);
 }

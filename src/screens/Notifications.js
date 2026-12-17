@@ -25,14 +25,14 @@ function Row({ n, unread, onPress }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${n.title}. ${n.sub}`} style={({ pressed, hovered }) => [s.row, (pressed || hovered) && { backgroundColor: '#1F1F1F0D' }]}>
       <View style={[s.av, { backgroundColor: avatarColor(n.who || n.course), opacity: unread ? 1 : 0.7 }]}>
-        {n.kind === 'due' ? <MIcon n="clock-alert-outline" s={22} c="#fff" /> : <Text style={s.avTxt}>{initialOf(n.who || n.course)}</Text>}
+        {n.kind === 'late' ? <MIcon n="history" s={22} c="#fff" /> : <Text style={s.avTxt}>{initialOf(n.who || n.course)}</Text>}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={s.line}>
           <Text style={[s.title, { fontWeight: bold, color: unread ? T.ink : '#5F6368' }]} numberOfLines={2}>{n.title}</Text>
           <Text style={[s.time, { fontWeight: bold, color: unread ? T.ink : '#747775' }]}>{notifWhen(n.at)}</Text>
         </View>
-        <Text style={[s.sub, { fontWeight: bold, color: unread ? T.sub : '#747775' }]} numberOfLines={2}>{n.sub}</Text>
+        {!!n.sub && <Text style={[s.sub, { fontWeight: bold, color: unread ? T.sub : '#747775' }]} numberOfLines={2}>{n.sub}</Text>}
       </View>
     </Pressable>
   );
@@ -46,7 +46,7 @@ export function NotificationsScreen() {
   const shown = useMemo(() => (only ? list.filter((n) => isUnread(n, st)) : list), [list, only, st]);
   const page = shown.slice(0, 60 * more);
 
-  const openRow = (n) => { markRead(n.id); e.openItem(n.itemId); };
+  const openRow = (n) => { markRead(n.id); if (n.itemId) e.openItem(n.itemId); };
   const menu = () => e.openMenu([
     { label: 'Mark all as read', mi: 'check-all', onPress: markAllRead },
     { label: only ? 'Show everything' : 'Show unread only', mi: 'filter-variant', onPress: () => setOnly((v) => !v) },

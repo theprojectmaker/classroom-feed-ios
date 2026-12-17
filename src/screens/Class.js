@@ -8,13 +8,12 @@ import React, { useContext, useMemo, useState } from 'react';
 import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCtx } from '../ctx';
-import { T, avatarColor, classTone } from '../theme';
+import { T, avatarColor, classTone, shadowSm } from '../theme';
 import { Banner, fullName } from '../banner';
 import { Bar, BarBtn, BarTitle } from '../bars';
 import { Btn, Empty, GroupHead, MIcon, Text, DONE_STATES, STATE_LABEL, gradeParts, gradeSummary, isOpen, isWork, monthKey, monthLabel, niceName, parseQuestion, postedDetail, realName, teacherOf, workState } from '../ui';
 import { classSection } from '../classes';
 import { QuillZip } from '../quillui';
-import { notifWhen } from './Notifications';
 
 const posted = (i) => i.posted_at || i.created_at || 0;
 const pctColor = (p) => (p >= 85 ? T.green : p >= 70 ? T.amber : T.red);
@@ -66,21 +65,35 @@ function BottomNav({ tab, onTab }) {
   );
 }
 
+/** A post's own words, without the list of links the checker adds at the end. */
+const textOnly = (b) => String(b || '').split(/\n+LINKS\b/)[0].trim();
+const fileMark = (f) => { const n = `${f.mime || ''} ${f.name || ''}`.toLowerCase(); return /pdf/.test(n) ? { n: 'file-pdf-box', c: '#D93025' } : /image|\.(png|jpe?g|heic|gif)/.test(n) ? { n: 'file-image', c: '#D93025' } : /sheet|excel|\.xlsx?|\.csv/.test(n) ? { n: 'file-table-box', c: '#1E8E3E' } : /presentation|powerpoint|\.pptx?/.test(n) ? { n: 'file-powerpoint-box', c: '#F9AB00' } : { n: 'file-document', c: '#1A73E8' }; };
+
 /** One card of the Stream. */
-function StreamCard({ item, who, onOpen }) {
+function StreamCard({ item, who, onOpen, onMore }) {
+  const files = (item.files || []).filter((f) => f.origin !== 'upload');
+  const dots = <Pressable onPress={onMore} hitSlop={10} accessibilityRole="button" accessibilityLabel="More options" style={s.pDots}><MIcon n="dots-horizontal" s={22} c={T.sub} /></Pressable>;
+  const chips = files.length > 0 && (
+    <View style={s.chipsWrap}>
+      {files.slice(0, 4).map((f) => <View key={f.id} style={s.fchip}><MIcon {...fileMark(f)} s={18} /><Text style={s.fchipTxt} numberOfLines={1}>{f.name}</Text></View>)}
+      {files.length > 4 && <Text style={s.fmore}>+{files.length - 4} more</Text>}
+    </View>
+  );
   const link = <Pressable onPress={onOpen} accessibilityRole="link" hitSlop={4} style={s.cLinkBox}><Text style={s.cLink}>Add class comment</Text></Pressable>;
   if (item.kind === 'announcement') {
     return (
       <View style={s.post}>
-        <Pressable onPress={onOpen} style={{ padding: 14, paddingBottom: 12 }}>
+        <Pressable onPress={onOpen} style={{ padding: 16, paddingBottom: 14 }}>
           <View style={s.pHead}>
             <View style={[s.av, { backgroundColor: avatarColor(who || 'A') }]}><Text style={s.avTxt}>{initialOf(who || 'A')}</Text></View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={s.pWho} numberOfLines={1}>{(who || 'Announcement').toUpperCase()}</Text>
-              <Text style={s.pWhen}>{notifWhen(posted(item))}</Text>
+              <Text style={s.pLine} numberOfLines={1}>{who || 'Announcement'}</Text>
+              <Text style={s.pWhen}>Posted {postedShort(item)}</Text>
             </View>
+            {dots}
           </View>
-          <Text style={s.pBody} numberOfLines={14}>{String(item.body || item.title || '').trim()}</Text>
+          <Text style={s.pBody} numberOfLines={14}>{textOnly(item.body) || item.title}</Text>
+          {chips}
         </Pressable>
         <View style={s.rule} />{link}
       </View>
@@ -89,12 +102,17 @@ function StreamCard({ item, who, onOpen }) {
   const word = item.kind === 'material' ? 'New material' : 'New assignment';
   return (
     <View style={s.post}>
-      <Pressable onPress={onOpen} style={[s.pHead, { padding: 14, paddingBottom: 12 }]}>
+      <Pressable onPress={onOpen} style={{ padding: 16, paddingBottom: 14 }}>
+        <View style={s.pHead}>
         <ClsIcon item={item} size={40} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={s.pLine} numberOfLines={3}>{word}: {item.title}</Text>
           <Text style={s.pWhen}>Posted {postedShort(item)}</Text>
         </View>
+        {dots}
+        </View>
+        {!!textOnly(item.body) && <Text style={s.pBody} numberOfLines={4}>{textOnly(item.body)}</Text>}
+        {chips}
       </Pressable>
       <View style={s.rule} />{link}
     </View>
@@ -271,9 +289,9 @@ export function ClassScreen({ name, tab: startTab }) {
       {bar}
       {tab === 'stream' && (
         <FlatList data={mine} keyExtractor={(i) => i.id} contentContainerStyle={s.scroll} initialNumToRender={8} windowSize={7} showsVerticalScrollIndicator={false}
-          ListHeaderComponent={<View style={s.col}><Banner name={name} height={134} radius={12} showTeacher={false} style={{ marginBottom: 12 }} /></View>}
+          ListHeaderComponent={<View style={s.col}><Banner name={name} height={134} radius={14} showTeacher={false} style={{ marginBottom: 12 }} /></View>}
           ListEmptyComponent={<Empty icon="chatbubble-outline" title="Nothing posted yet" />}
-          renderItem={({ item: i }) => <View style={s.col}><StreamCard item={i} who={niceName(realName(i.author) ? i.author : '')} onOpen={() => openItem(i.id)} /></View>} />
+          renderItem={({ item: i }) => <View style={s.col}><StreamCard item={i} who={niceName(realName(i.author) ? i.author : '')} onOpen={() => openItem(i.id)} onMore={pinMenu(i)} /></View>} />
       )}
 
       {tab === 'classwork' && (
@@ -350,18 +368,23 @@ const s = StyleSheet.create({
   navItem: { flex: 1, alignItems: 'center', gap: 4, paddingBottom: 4 },
   navPill: { width: 64, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   navLabel: { fontSize: 12, lineHeight: 16, color: T.sub, fontWeight: '500' },
-  post: { backgroundColor: T.post, borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
+  post: { backgroundColor: '#EFF3F8', borderRadius: 16, marginBottom: 10, overflow: 'hidden' },
+  pDots: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 14 },
+  fchip: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 36, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#fff', maxWidth: '100%', ...shadowSm },
+  fchipTxt: { flexShrink: 1, fontSize: 14, fontWeight: '500', color: T.ink },
+  fmore: { fontSize: 13, color: T.sub },
   pHead: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   av: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avTxt: { color: '#fff', fontSize: 18, fontWeight: '500' },
   pWho: { fontSize: 14, lineHeight: 20, color: T.ink, letterSpacing: 0.35 },
   pWhen: { fontSize: 12.5, lineHeight: 17, color: T.sub, marginTop: 1 },
   pBody: { fontSize: 14, lineHeight: 21, color: T.ink, marginTop: 12 },
-  pLine: { fontSize: 14.5, lineHeight: 20, color: T.ink },
-  rule: { height: 1, backgroundColor: '#C4C7C5', marginHorizontal: 14 },
-  cLinkBox: { paddingHorizontal: 14, paddingVertical: 11, alignSelf: 'flex-start' },
+  pLine: { fontSize: 15, lineHeight: 21, color: T.ink },
+  rule: { height: 1, backgroundColor: '#C4C7C5' },
+  cLinkBox: { paddingHorizontal: 16, paddingVertical: 13, alignSelf: 'flex-start' },
   cLink: { fontSize: 13.5, fontWeight: '500', color: T.brand },
-  topic: { fontSize: 18, lineHeight: 26, color: T.ink, paddingBottom: 8 },
+  topic: { fontSize: 21, lineHeight: 29, color: T.ink, paddingBottom: 8 },
   hair: { height: 1, backgroundColor: '#C4C7C5', marginBottom: 6 },
   wrow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 72, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 12 },
   wTitle: { fontSize: 15, lineHeight: 21, color: T.ink },

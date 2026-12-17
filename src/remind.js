@@ -1,6 +1,14 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
+// Off unless switched on in Settings: the only notifications are new posts, grades and a teacher's private comment.
+let ON = false;
+export async function setReminders(on) {
+  ON = !!on;
+  if (ON || Platform.OS === 'web') return;
+  try { for (const n of await Notifications.getAllScheduledNotificationsAsync()) if (/^rem-/.test(n.identifier)) await Notifications.cancelScheduledNotificationAsync(n.identifier); } catch {}
+}
+
 const slots = (item) => {
   const d = new Date(item.dueAt);
   const eve = new Date(d); eve.setDate(eve.getDate() - 1); eve.setHours(18, 0, 0, 0); // 6 PM the evening before
@@ -16,7 +24,7 @@ export async function cancelReminders(item) {
 
 /** Local reminders (work with no connection): evening before and 2 hours before the due time. */
 export async function scheduleReminders(item) {
-  if (Platform.OS === 'web' || !item.dueAt || item.submitted) return;
+  if (!ON || Platform.OS === 'web' || !item.dueAt || item.submitted) return;
   try {
     const perm = await Notifications.requestPermissionsAsync();
     if (!perm.granted) return;

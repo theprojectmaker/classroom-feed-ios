@@ -20,7 +20,7 @@ function ClassCard({ c, onOpen, onMore }) {
   return (
     <View style={[s.card, !!next && s.cardFoot]}>
       <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`${niceCourse(c.name)}${c.teacher ? ', ' + c.teacher : ''}`} style={({ pressed }) => pressed && { opacity: 0.88 }}>
-        <Banner name={c.name} teacher={c.teacher} height={134} radius={next ? 11 : 12} />
+        <Banner name={c.name} teacher={c.teacher} height={134} radius={next ? 13 : 14} />
         {!!next && <View style={s.foot}><Text style={s.footTxt} numberOfLines={1}>{next.title}</Text></View>}
       </Pressable>
       <Pressable onPress={onMore} hitSlop={8} accessibilityRole="button" accessibilityLabel="More options" style={s.dots}><MIcon n="dots-horizontal" s={24} c="#fff" /></Pressable>
@@ -82,16 +82,16 @@ export function ClassesScreen() {
           {!cfg.token && !e.canReadCloud ? (
             <Card style={s.note}>
               <Text style={s.noteTitle}>Sign in to get started</Text>
-              <Text style={s.noteTxt}>Sign in once on normal Wi-Fi. On the school Wi-Fi, update Classroom Feed in the TestFlight app instead: the newest version works there right away, with nothing to set up.</Text>
+              <Text style={s.noteTxt}>Sign in once on normal Wi-Fi. On the school Wi-Fi, update this app in the TestFlight app instead: the newest version works there right away, with nothing to set up.</Text>
               <Btn label="Sign in" onPress={() => e.goTab('more')} />
             </Card>
           ) : (<>
             {conn.stuck ? (
               <Card style={s.note}>
-                <Text style={s.noteTitle}>Update Classroom Feed in TestFlight</Text>
-                <Text style={s.noteTxt}>This copy of the app can’t use iCloud yet, so nothing can arrive on this Wi-Fi. Open the TestFlight app and tap Update next to Classroom Feed. The new version works here right away, with nothing to set up.</Text>
+                <Text style={s.noteTitle}>Update the app in TestFlight</Text>
+                <Text style={s.noteTxt}>This copy of the app can’t use iCloud yet, so nothing can arrive on this Wi-Fi. Open the TestFlight app and tap Update next to it. The new version works here right away, with nothing to set up.</Text>
               </Card>
-            ) : <ScanCard />}
+            ) : cfg.showScan !== false && <ScanCard />}
             {classes.length === 0 && <Empty icon="school-outline" title="No classes yet" text="They appear after the first check. Pull down to refresh." />}
             {classes.map((c) => <ClassCard key={c.name} c={c} onOpen={() => openClass(c.name)} onMore={moreFor(c)} />)}
           </>)}
@@ -107,7 +107,7 @@ export function ClassesScreen() {
 const s = StyleSheet.create({
   page: { paddingHorizontal: 16, paddingTop: 2 },
   wrap: { width: '100%', alignSelf: 'center' },
-  card: { borderRadius: 12, overflow: 'hidden', marginBottom: 8, backgroundColor: T.bg },
+  card: { borderRadius: 14, overflow: 'hidden', marginBottom: 8, backgroundColor: T.bg },
   cardFoot: { borderWidth: 1, borderColor: '#DADCE0' },
   dots: { position: 'absolute', top: 6, right: 8, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   foot: { height: 38, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: T.bg },

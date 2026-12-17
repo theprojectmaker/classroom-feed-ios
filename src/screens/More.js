@@ -87,10 +87,22 @@ export function MoreScreen() {
             </>)}
           </Card>
 
+          <SectionTitle title="Home page" />
+          <Card style={{ padding: 16 }}>
+            <View style={s.swRow}>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.rowTitle}>Scan banner</Text><Text style={s.rowSub}>The card at the top of Home with Scan now and Auto-scan. With it off, “Check Classroom now” is still in the ⋯ menu.</Text></View>
+              <Switch value={cfg.showScan !== false} onValueChange={(v) => e.setPref('showScan', v)} trackColor={{ true: T.brand, false: '#E3E3E3' }} thumbColor="#fff" accessibilityLabel="Scan banner" />
+            </View>
+          </Card>
+
           <SectionTitle title="Notifications" />
           <Card style={{ padding: 16, gap: 12 }}>
-            <Row ok={push.granted === null ? null : push.granted && !!push.token} title={push.granted === false ? 'Notifications are turned off' : push.token ? 'You get a notification for every new post' : 'Setting up notifications…'}
-              sub={push.granted === false ? 'Turn them on for Classroom Feed in the Settings app.' : 'It is sent once the post and all its files have fully arrived, so it opens right away — also on school Wi-Fi.'} />
+            <Row ok={push.granted === null ? null : push.granted && !!push.token} title={push.granted === false ? 'Notifications are turned off' : push.token ? 'Notifications are on' : 'Setting up notifications…'}
+              sub={push.granted === false ? 'Turn them on for Classroom in the Settings app.' : 'For new assignments, materials and announcements, grades, and private comments from your teacher. Older posts that are added late are counted in one small notification.'} />
+            <View style={s.swRow}>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.rowTitle}>Due date reminders</Text><Text style={s.rowSub}>The evening before, and two hours before.</Text></View>
+              <Switch value={cfg.reminders === true} onValueChange={(v) => e.setPref('reminders', v)} trackColor={{ true: T.brand, false: '#E3E3E3' }} thumbColor="#fff" accessibilityLabel="Due date reminders" />
+            </View>
             <View style={{ alignItems: 'flex-start' }}><Btn small kind="soft" mi="bell-outline" label="Send me a test notification" onPress={testPush} /></View>
             {!!pushMsg && <Text style={s.rowSub}>{pushMsg}</Text>}
           </Card>
@@ -103,7 +115,7 @@ export function MoreScreen() {
               <Btn small kind="soft" mi="plus" label="Add my own assignment" onPress={openAdd} />
             </View>
             {!!ota.note && <Text style={s.rowSub}>{ota.note}</Text>}
-            <Pressable onPress={() => notify('Classroom Feed — made for you. Posts and files travel through iCloud so they reach the school Wi-Fi.')}><Text style={[s.rowSub, { color: T.faint }]}>Classroom Feed</Text></Pressable>
+            <Pressable onPress={() => notify('Classroom — made for you. Posts and files travel through iCloud so they reach the school Wi-Fi.')}><Text style={[s.rowSub, { color: T.faint }]}>Classroom</Text></Pressable>
           </Card>
         </View>
       </ScrollView>
@@ -222,6 +234,7 @@ export function UpdateStrip() {
 
 const s = StyleSheet.create({
   page: { paddingBottom: 120 },
+  swRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   wrap: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
